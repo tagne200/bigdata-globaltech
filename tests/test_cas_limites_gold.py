@@ -5,12 +5,12 @@ from decimal import Decimal
 import pytest
 from pyspark.sql import functions as F
 
-from src.gold.dimensions import construire_dim_date, construire_dim_produit
+from src.gold.dimensions import construire_dim_client, construire_dim_date, construire_dim_produit
 from src.gold.fait_ventes import construire_fait_ventes
 from src.gold.kpi import (kpi_annulation_retour_par_canal, kpi_ca_pays_mois, kpi_erreurs_web_jour,
                           kpi_incidents_web_heure, kpi_moyenne_mobile_ca, kpi_panier_moyen,
                           kpi_top_produits_par_pays)
-from tests.gold_donnees import FIN, commandes, ligne_par_cle, produits
+from tests.gold_donnees import FIN, clients, commandes, ligne_par_cle, produits
 from tests.test_gold_kpi import LIGNES, VERSIONS
 
 
@@ -25,7 +25,7 @@ def test_quand_toutes_les_commandes_sont_annulees_le_ca_est_vide_mais_le_taux_d_
         ("b", "2026-01-06 10:00:00", "P2", 2, "20.00", "FR", "web", "CANCELLED"),
     ]), dim_produit)
     assert kpi_ca_pays_mois(annulees).count() == 0
-    assert kpi_panier_moyen(annulees).count() == 0               # pas de division par zéro
+    assert kpi_panier_moyen(annulees, construire_dim_client(clients(spark, [("C1", "FR", "PME")]))).count() == 0               # pas de division par zéro
     assert kpi_top_produits_par_pays(annulees, dim_produit, 3).count() == 0
     assert float(kpi_annulation_retour_par_canal(annulees).collect()[0]["taux_annulation"]) == 1.0
     # la moyenne mobile, elle, reste définie : des jours à 0 EUR

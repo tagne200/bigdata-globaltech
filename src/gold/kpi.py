@@ -7,7 +7,7 @@ Sept indicateurs, chacun dans une fonction qui reçoit des DataFrames et renvoie
            3. kpi_moyenne_mobile_ca              moyenne mobile du CA quotidien par pays (fenêtre glissante)
     BG-39  4. kpi_remise_par_famille             remise moyenne par famille de produits
            5. kpi_annulation_retour_par_canal    taux d'annulation et de retour par canal
-           6. kpi_panier_moyen                   panier moyen par mois
+           6. kpi_panier_moyen                   panier moyen par segment de client
     BG-40  7. kpi_erreurs_web_jour               taux d'erreurs 404 et 500 par jour
               kpi_incidents_web_heure            détection d'incident à l'heure
 
@@ -116,13 +116,21 @@ def kpi_annulation_retour_par_canal(fait: DataFrame) -> DataFrame:
             .orderBy("canal"))
 
 
-def kpi_panier_moyen(fait: DataFrame) -> DataFrame:
-    """KPI 6 : panier moyen (CA / nombre de commandes comptées) par mois."""
+def kpi_panier_moyen(fait: DataFrame, dim_client: DataFrame) -> DataFrame:
+    """KPI 6 : panier moyen (CA / nombre de commandes comptées) par segment de client.
+
+    dim_client est petite : on la diffuse (broadcast) vers tous les exécuteurs plutôt que de mélanger la
+    table de faits. Le segment vide est déjà nommé 'Inconnu' dans dim_client ; une commande dont le client
+    est absent de dim_client est aussi rangée dans 'Inconnu' (jointure à gauche : aucune commande perdue).
+    """
+    segments = dim_client.select("customer_id", "segment")
     return (fait.filter(F.col("ca_compte"))
-            .groupBy(F.date_format("order_ts", "yyyy-MM").alias("annee_mois"))
+            .join(F.broadcast(segments), "customer_id", "left")
+            .withColumn("segment", F.coalesce(F.col("segment"), F.lit("Inconnu")))
+            .groupBy("segment")
             .agg(F.sum("montant_facture_eur").alias("ca_eur"), F.count("*").alias("nb_commandes"))
             .withColumn("panier_moyen_eur", F.round(F.col("ca_eur") / F.col("nb_commandes"), 2))
-            .orderBy("annee_mois"))
+            .orderBy("segment"))
 
 
 # ----------------------------------------------------------------------------- BG-40

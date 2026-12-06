@@ -107,7 +107,7 @@ erDiagram
 | 3 | `kpi_moyenne_mobile_ca` | `moyenne_mobile_ca` | quelle tendance du CA quotidien, lissée sur 7 jours ? |
 | 4 | `kpi_remise_par_famille` | `remise_par_famille` | quelle remise accorde-t-on par famille de produits ? |
 | 5 | `kpi_annulation_retour_par_canal` | `annulation_retour_par_canal` | quel canal annule ou retourne le plus ? |
-| 6 | `kpi_panier_moyen` | `panier_moyen` | quel est le montant moyen d'une commande, par mois ? |
+| 6 | `kpi_panier_moyen` | `panier_moyen` | quel est le montant moyen d'une commande, par segment de client ? |
 | 7 | `kpi_erreurs_web_jour` et `kpi_incidents_web_heure` | `erreurs_web_jour`, `incidents_web_heure` | quel taux d'erreurs 404 et 500 par jour, et à quelle heure y a-t-il un incident ? |
 
 Paramètres (nombre N du top, taille de la fenêtre, seuils d'incident) : section `gold` de `conf/app.json`.

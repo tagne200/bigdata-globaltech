@@ -35,7 +35,7 @@ from src.gold.kpi import (kpi_annulation_retour_par_canal, kpi_ca_pays_mois, kpi
 from src.journal import configurer_journal
 
 
-def definir_kpi(fait, dim_produit, dim_date, logs, conf):
+def definir_kpi(fait, dim_produit, dim_date, dim_client, logs, conf):
     """Nom du KPI -> DataFrame (calcul différé : rien ne s'exécute avant l'écriture)."""
     g = conf["gold"]
     return {
@@ -44,7 +44,7 @@ def definir_kpi(fait, dim_produit, dim_date, logs, conf):
         "moyenne_mobile_ca": kpi_moyenne_mobile_ca(fait, dim_date, g["fenetre_moyenne_mobile_jours"]),
         "remise_par_famille": kpi_remise_par_famille(fait, dim_produit),
         "annulation_retour_par_canal": kpi_annulation_retour_par_canal(fait),
-        "panier_moyen": kpi_panier_moyen(fait),
+        "panier_moyen": kpi_panier_moyen(fait, dim_client),
         "erreurs_web_jour": kpi_erreurs_web_jour(logs),
         "incidents_web_heure": kpi_incidents_web_heure(
             logs, g["seuil_incident_taux_erreur"], g["seuil_incident_min_requetes"]),
@@ -97,7 +97,7 @@ def construire_gold(spark, silver, gold, conf, run_id):
             raise RuntimeError(f"fait_ventes : {n_fait} lignes calculées mais {ecrites} relues")
 
         tailles_kpi = {}
-        for nom, df in definir_kpi(fait, dim_produit, dim_date, logs, conf).items():
+        for nom, df in definir_kpi(fait, dim_produit, dim_date, dim_client, logs, conf).items():
             df.write.mode("overwrite").parquet(f"{gold}/kpi/{nom}")
             tailles_kpi[nom] = spark.read.parquet(f"{gold}/kpi/{nom}").count()
             log.info("kpi %s : %d lignes", nom, tailles_kpi[nom])

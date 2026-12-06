@@ -5,12 +5,12 @@ from decimal import Decimal
 import pytest
 from pyspark.sql import functions as F
 
-from src.gold.dimensions import construire_dim_date, construire_dim_produit
+from src.gold.dimensions import construire_dim_client, construire_dim_date, construire_dim_produit
 from src.gold.fait_ventes import construire_fait_ventes
 from src.gold.kpi import (kpi_annulation_retour_par_canal, kpi_ca_pays_mois, kpi_erreurs_web_jour,
                           kpi_incidents_web_heure, kpi_moyenne_mobile_ca, kpi_panier_moyen,
                           kpi_remise_par_famille, kpi_top_produits_par_pays)
-from tests.gold_donnees import FIN, commandes, ligne_par_cle, produits
+from tests.gold_donnees import FIN, clients, commandes, ligne_par_cle, produits
 
 # Catalogue : P1 10 EUR et P3 5 EUR (famille A), P2 20 EUR (famille B), une seule version chacun
 VERSIONS = [
@@ -107,9 +107,33 @@ def test_kpi5_taux_d_annulation_et_de_retour_par_canal(fait):
     assert float(res["commercial"]["taux_annulation"]) == 0.0
 
 
-def test_kpi6_panier_moyen(fait):
-    res = kpi_panier_moyen(fait).collect()
-    assert len(res) == 1 and res[0]["annee_mois"] == "2026-01"
+def _faits_avec_trois_clients(fait):
+    """o6 et o7 passent au client C2 ; o5 au client C3 (absent de dim_client) ; le reste reste à C1."""
+    return fait.withColumn("customer_id", F.when(F.col("order_id").isin("o6", "o7"), "C2")
+                           .when(F.col("order_id") == "o5", "C3").otherwise(F.col("customer_id")))
+
+
+def test_kpi6_panier_moyen_par_segment(spark, fait):
+    dim_client = construire_dim_client(clients(spark, [("C1", "FR", "PME"), ("C2", "DE", "Grand compte")]))
+    res = ligne_par_cle(kpi_panier_moyen(_faits_avec_trois_clients(fait), dim_client), "segment")
+    # PME (C1) : o1 20 + o2 18 + o4 20 = 58 sur 3 commandes (o3 annulée exclue)
+    assert res["PME"]["ca_eur"] == Decimal("58.00") and res["PME"]["nb_commandes"] == 3
+    assert res["PME"]["panier_moyen_eur"] == Decimal("19.33")                       # 58 / 3
+    # Grand compte (C2) : o6 40 + o7 30 = 70 sur 2 commandes
+    assert res["Grand compte"]["ca_eur"] == Decimal("70.00") and res["Grand compte"]["nb_commandes"] == 2
+    assert res["Grand compte"]["panier_moyen_eur"] == Decimal("35.00")
+    # o5 (9,00, retournée donc comptée) : client C3 absent de dim_client -> 'Inconnu'
+    assert res["Inconnu"]["ca_eur"] == Decimal("9.00") and res["Inconnu"]["nb_commandes"] == 1
+    assert len(res) == 3
+    # le CA total par segment retombe sur le CA total des faits (137 EUR) : aucune commande perdue
+    assert sum(r["ca_eur"] for r in res.values()) == Decimal("137.00")
+
+
+def test_kpi6_un_client_au_segment_inconnu_est_compte_dans_inconnu(spark, fait):
+    # segment vide en silver -> 'Inconnu' dans dim_client ; les 6 commandes comptées de C1 y vont toutes
+    dim_client = construire_dim_client(clients(spark, [("C1", "FR", None)]))
+    res = kpi_panier_moyen(fait, dim_client).collect()
+    assert len(res) == 1 and res[0]["segment"] == "Inconnu"
     assert res[0]["ca_eur"] == Decimal("137.00") and res[0]["nb_commandes"] == 6
     assert res[0]["panier_moyen_eur"] == Decimal("22.83")                           # 137 / 6
 
@@ -118,7 +142,7 @@ def test_kpi_sur_une_table_de_faits_vide(spark, dim_produit):
     vide = construire_fait_ventes(commandes(spark, []), dim_produit)
     assert kpi_ca_pays_mois(vide).count() == 0
     assert kpi_annulation_retour_par_canal(vide).count() == 0
-    assert kpi_panier_moyen(vide).count() == 0
+    assert kpi_panier_moyen(vide, construire_dim_client(clients(spark, [("C1", "FR", "PME")]))).count() == 0
     assert kpi_top_produits_par_pays(vide, dim_produit, 3).count() == 0
 
 
