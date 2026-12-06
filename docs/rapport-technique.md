@@ -32,7 +32,7 @@ Principe : ne rien perdre. Toutes les colonnes sont lues en texte, les lignes ma
 | Parquet snappy | 19,38 Mo de CSV et logs deviennent 4,65 Mo (- 76 %) |
 | Rejeu sans doublon : écrasement dynamique de la partition `ingest_date` (date logique de la livraison) | avec `append`, la 2e exécution double la table (101 200 puis 202 400 lignes) ; avec `overwrite` statique, J1 est effacé par J2 ; avec l'écrasement dynamique, J1 reste intact (preuve `docs/preuves/BG-25-rejeu-J1.md`) |
 
-Arborescence HDFS justifiée : `docs/adr/002-arborescence-hdfs.md`. **Reste à faire** : droits d'accès et quotas (BG-26), ingestion de J2 et J3 sur le cluster.
+Arborescence HDFS justifiée : `docs/adr/002-arborescence-hdfs.md`. Droits et quotas (BG-26, `docs/adr/006-droits-quotas-hdfs.md`) : groupes `data_eng` (lecture et écriture de toutes les couches) et `analyst` (lecture de la gold seulement), posés par ACL héritées ; quota de 4 Go sur bronze, de 50 000 noms sur le landing des capteurs et de 1 000 noms sur le landing batch ; 9 accès testés sous chaque utilisateur, tous conformes (`docs/preuves/BG-26-droits-quotas.md`). **Reste à faire** : ingestion de J2 et J3 sur le cluster.
 
 ## 6. Couche silver (lot 3)
 

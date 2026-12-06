@@ -65,7 +65,7 @@ Les traitements finaux s'exécutent sur YARN, jamais en mode local (les tests un
 /checkpoints/capteurs/                   état du streaming (hors /data : ce n'est pas une donnée métier)
 ```
 
-Un dossier racine par couche : les droits d'accès (BG-26, **à faire**) se posent par dossier.
+Un dossier racine par couche : les droits d'accès et les quotas se posent par dossier (BG-26, `docs/adr/006-droits-quotas-hdfs.md`).
 
 ## 4. Les couches et leurs garanties
 
@@ -94,7 +94,7 @@ Un dossier racine par couche : les droits d'accès (BG-26, **à faire**) se pose
 
 | Sujet | Ticket | État |
 |---|---|---|
-| Droits d'accès et quotas HDFS | BG-26 | à faire |
+| Droits d'accès et quotas HDFS | BG-26 | fait : `docs/adr/006-droits-quotas-hdfs.md`, `docs/preuves/BG-26-droits-quotas.md` |
 | Ingestion et rejeu de J2 et J3 sur le cluster | lot 2 | le code les gère (`--livraison J2`), seule J1 est prouvée dans le dépôt |
 | Écriture idempotente et reprise du streaming, alertes sur seuil | BG-44, BG-45 | branche `feat/BG-44-45-alertes-reprise`, non fusionnée |
 | Benchmark naïf contre optimisé, correction du skew P00042 | BG-49, BG-50 | branches non fusionnées |
