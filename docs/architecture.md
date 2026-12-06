@@ -99,5 +99,5 @@ Un dossier racine par couche : les droits d'accès (BG-26, **à faire**) se pose
 | Écriture idempotente et reprise du streaming, alertes sur seuil | BG-44, BG-45 | branche `feat/BG-44-45-alertes-reprise`, non fusionnée |
 | Benchmark naïf contre optimisé, correction du skew P00042 | BG-49, BG-50 | branches non fusionnées |
 | Erasure coding contre réplication 3 | lot 7 | à faire |
-| Simulation de panne d'un DataNode et fiche d'incident | lot 8 | à faire |
+| Simulation de panne d'un DataNode et fiche d'incident | BG-57 | fait : `docs/incidents/BG-57-panne-datanode.md` |
 | Mesures réelles du job gold sur le cluster et plans `explain` | BG-41 | script prêt, sortie à coller dans `docs/preuves/` |

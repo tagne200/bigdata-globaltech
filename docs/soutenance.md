@@ -25,9 +25,11 @@
 5. Ressources : un flux continu occupe des conteneurs YARN. Lancer le streaming avec `--disponible` ou `--duree 120` et ne laisser aucun job tourner avant la démonstration (un job « ACCEPTED » bloque les suivants).
 6. Plan B si le cluster ne démarre pas : captures et lignes `BILAN` des dernières exécutions dans `docs/preuves/`.
 
-## 3. Démonstration de la panne d'un DataNode (à préparer)
+## 3. Démonstration de la panne d'un DataNode
 
-Séquence à répéter : écrire un fichier de plusieurs blocs, `hdfs fsck` (3 copies), `docker compose stop datanode3`, attendre la détection, `hdfs fsck` (blocs sous-répliqués), constater la re-réplication, relancer le DataNode. Rédiger la fiche d'incident : symptôme, hypothèses, preuves, cause, correction, validation, prévention. Ce volet est **à faire** (lot 8) et compte dans la note « Plateforme Hadoop ».
+Fiche d'incident : `docs/incidents/BG-57-panne-datanode.md`. La détection prend plus de 10 minutes : en démonstration, on lance `scripts/panne_datanode.sh avant`, on arrête `datanode2`, on montre que la lecture fonctionne toujours (md5 identique), puis on présente les mesures déjà obtenues pour la suite.
+
+À retenir pour les questions : le nœud est affiché mort 642 s après son dernier signal, et ses blocs ne sont retirés qu'à 909 s. Ensuite, 100 % des blocs n'ont plus que 2 copies, sans re-réplication possible, car il ne reste que 2 DataNodes pour une réplication de 3. Aucune donnée n'est perdue. Au redémarrage, tout revient à 3 copies en 153 s.
 
 ## 4. Qui peut répondre à quoi (questions croisées)
 
