@@ -243,3 +243,59 @@ def test_un_renvoi_ne_declenche_pas_deux_alertes(spark, tmp_path):
 def test_la_sentinelle_ne_declenche_ni_alerte_ni_fenetre(spark, tmp_path):
     df = lire_batch(spark, tmp_path, [evenement(event_id="X", metric="vibration", value=-999)])
     assert evenements_valides(df).count() == 0
+
+
+# ---------------------------------------------------------------- BG-45 : écriture idempotente
+
+from src.streaming.capteurs import demarrer_ecritures, preparer_rejets, verifier_sorties  # noqa: E402
+
+
+def test_rejets_gardent_la_ligne_d_origine(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="A"), evenement(event_id="B", value=None),
+                                      "{pas du json"])
+    rejets = {r["event_id"]: r for r in preparer_rejets(df).collect()}
+    assert set(rejets) == {None, "B"}       # A est valide ; le JSON invalide n'a pas d'event_id
+    assert rejets["B"]["motifs"] == ["VALEUR_MANQUANTE"]
+    assert '"event_id":"B"' in rejets["B"]["ligne_origine"]
+    assert rejets[None]["ligne_origine"] == "{pas du json"
+
+
+def lancer_ecriture(spark, landing, racine):
+    evenements = preparer_evenements(lire_flux(spark, str(landing), max_fichiers=1))
+    requetes = demarrer_ecritures(evenements, str(racine / "gold"), str(racine / "rejects"),
+                                  str(racine / "checkpoints"), disponible=True)
+    for requete in requetes.values():
+        requete.awaitTermination()
+    return verifier_sorties(spark, str(racine / "gold"), str(racine / "rejects"))
+
+
+def test_reprise_et_lot_rejoue_sans_doublon(spark, tmp_path):
+    """Écriture, puis panne simulée : la validation du dernier lot de chaque requête est
+    effacée du checkpoint. Spark rejoue ces lots ; le sink les reconnaît, rien n'est ajouté."""
+    landing = tmp_path / "landing"
+    landing.mkdir()
+    fichiers = {
+        "capteurs_1.jsonl": [evenement(event_id="A", value=10, event_time="2026-01-31T08:00:10+01:00"),
+                             evenement(event_id="A", value=10, event_time="2026-01-31T08:00:10+01:00"),
+                             evenement(event_id="T", value=90, event_time="2026-01-31T08:00:20+01:00"),
+                             evenement(event_id="N", value=None)],
+        "capteurs_2.jsonl": [evenement(event_id="C", value=5, event_time="2026-01-31T08:10:00+01:00")],
+        "capteurs_3.jsonl": [evenement(event_id="E", value=7, event_time="2026-01-31T08:11:00+01:00")],
+    }
+    for i, (nom, lignes) in enumerate(fichiers.items()):
+        (landing / nom).write_text("\n".join(lignes) + "\n", encoding="utf-8")
+        os.utime(landing / nom, (1_000_000 + i * 60, 1_000_000 + i * 60))
+
+    avant = lancer_ecriture(spark, landing, tmp_path)
+    # fenêtre 08:00 (A dédoublonné + T) définitive ; alerte T (90 > 85) ; rejet N
+    assert avant == {"fenetres": 1, "doublons_fenetres": 0, "alertes": 1, "doublons_alertes": 0,
+                     "rejets": 1, "doublons_rejets": 0}
+
+    for requete in ("fenetres", "alertes", "rejets"):
+        commits = tmp_path / "checkpoints" / requete / "commits"
+        dernier = max(int(f.name) for f in commits.iterdir() if f.name.isdigit())
+        for f in (commits / str(dernier), commits / f".{dernier}.crc"):
+            if f.exists():
+                f.unlink()
+
+    assert lancer_ecriture(spark, landing, tmp_path) == avant

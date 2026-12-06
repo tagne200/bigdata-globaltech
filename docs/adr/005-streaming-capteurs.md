@@ -1,6 +1,6 @@
 # ADR-005 : flux des capteurs (lecture, watermark, déduplication, fenêtres)
 
-- **Statut** : proposé (BG-42 à BG-44). Complété par BG-45 (écriture idempotente, reprise).
+- **Statut** : proposé (BG-42 à BG-45).
 - **Date** : 25 novembre 2026
 - **Auteur** : TAMO FOTSO Michel Darryl
 - **Code** : `src/streaming/capteurs.py` · **Tests** : `tests/test_capteurs_streaming.py`
@@ -85,6 +85,46 @@ pression > 8 bar. Une alerte contient la mesure, son seuil et l'écart (`depasse
 Mesuré sur J1 : **60 alertes = 20 par métrique**, exactement le chiffre annoncé par le profilage,
 réparties sur les micro-lots 2 à 8, au fil de l'arrivée des fichiers.
 
+## Décision 6 : écriture idempotente et reprise après arrêt (BG-45)
+
+Trois tables, écrites par trois requêtes de la même application Spark, chacune avec son checkpoint :
+
+| Table HDFS | Contenu | Partition | Checkpoint |
+|---|---|---|---|
+| `/data/gold/capteurs_fenetres` | agrégats par capteur et par minute | `date_fenetre` | `/checkpoints/capteurs/ecriture/fenetres` |
+| `/data/gold/alertes_capteurs` | une ligne par dépassement de seuil | `date_alerte` | `.../ecriture/alertes` |
+| `/data/rejects/capteurs` | événements invalides, motifs et ligne d'origine | aucune (petit volume) | `.../ecriture/rejets` |
+
+Mécanisme retenu : le **sink fichier Parquet** de Spark avec checkpoint, plutôt qu'un
+`foreachBatch` écrit à la main.
+
+- Le **checkpoint** (`offsets/`, `commits/`, `state/`) mémorise les fichiers déjà lus, le watermark
+  et l'état de la déduplication et des fenêtres. Après un arrêt, le flux reprend au lot suivant.
+- Le sink tient un **journal des lots écrits** (`<table>/_spark_metadata`). Un lot rejoué après une
+  panne (écrit, mais pas encore validé dans le checkpoint) est reconnu à son numéro et **ignoré**.
+  Les lecteurs Spark ne voient que les fichiers inscrits dans ce journal : un fichier laissé par un
+  lot en échec est invisible. C'est la garantie « exactly-once » de Spark pour les sinks fichier.
+- Un `foreachBatch` n'offre que du « au moins une fois » : il aurait fallu rendre chaque écriture
+  idempotente à la main (écraser une partition par numéro de lot, par exemple). C'est plus de code
+  et plus de risques, pour la même garantie.
+
+**Preuve** (`scripts/preuve_reprise_streaming.sh`, résultat dans `docs/preuves/`) : 1) 60 fichiers ;
+2) arrêt, puis reprise avec les 60 suivants ; 3) **panne simulée** : la validation du dernier lot de
+chaque requête est effacée du checkpoint. Mesuré sur l'échantillon (en local) :
+
+| Passage | Fenêtres | Alertes | Rejets | Doublons |
+|---|---|---|---|---|
+| 1. 60 premiers fichiers | 0 | 21 | 37 | 0 |
+| 2. reprise (+60 fichiers) | 540 | 60 | 86 | 0 |
+| 3. après le lot rejoué | 540 | 60 | 86 | 0 |
+
+Au passage 3, Spark ré-exécute bien les lots dont la validation a disparu, mais avec
+`lignes_lues=0` : le sink a reconnu ces lots et n'a même pas relu les données.
+
+Coût : un dossier `_spark_metadata` par table, et de petits fichiers (un par micro-lot et par
+partition). À l'échelle d'un flux continu, il faudrait compacter ces fichiers (par exemple chaque
+nuit). Ce n'est pas nécessaire sur le volume du projet.
+
 ## Points d'attention mesurés
 
 1. **Deux opérateurs à état enchaînés** (déduplication puis fenêtres) : Spark 3.5 filtre les
@@ -99,5 +139,9 @@ réparties sur les micro-lots 2 à 8, au fil de l'arrivée des fichiers.
 
 ## Conséquences
 
-- BG-45 remplacera l'affichage par une écriture idempotente dans `/data/gold`, avec un checkpoint
-  par requête dans `/checkpoints/capteurs/`.
+- Le flux alimente directement la couche gold (fenêtres et alertes) et la table des rejets.
+- `spark-submit src/streaming/capteurs.py --etape verifier` donne à tout moment les comptages et
+  le nombre de doublons des trois tables (0 attendu).
+- Arrêter un flux continu (`Ctrl+C` ou `--duree`) est sans risque : la reprise repart du checkpoint.
+  Repartir de zéro impose d'effacer **ensemble** le checkpoint et les tables, sinon le sink croirait
+  les lots déjà écrits (c'est ce que fait le script de preuve).
