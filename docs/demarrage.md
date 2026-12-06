@@ -63,6 +63,8 @@ Dans `docker/hadoop.env`, remplacer `yarn.nodemanager.resource.memory-mb=2048` p
 
 ## En cas de problème
 
+Pour l'exploitation au quotidien (pipeline, contrôle avant exécution, incidents), voir [`runbook.md`](runbook.md).
+
 | Symptôme | Cause probable | Solution |
 |---|---|---|
 | `port is already allocated` | Un autre programme utilise 9870, 8088 ou 18080 | Fermer ce programme, ou `docker compose down` puis relancer |

@@ -81,6 +81,7 @@ Chemins HDFS, dates de livraison et seuils métier sont dans [`conf/app.json`](c
 | [`docs/BG-48-comparaison-mapreduce-spark.md`](docs/BG-48-comparaison-mapreduce-spark.md) | MapReduce contre Spark |
 | [`docs/gold-explain.md`](docs/gold-explain.md) | trois plans d'exécution commentés |
 | [`docs/rapport-technique.md`](docs/rapport-technique.md) | rapport technique |
+| [`docs/runbook.md`](docs/runbook.md) | exploitation : démarrer, lancer le pipeline, contrôle avant exécution (`scripts/etat_cluster.sh`), fiches réflexes en cas d'incident |
 | [`docs/soutenance.md`](docs/soutenance.md) | plan de la soutenance et démonstration |
 | [`docs/livraison-v1.0.0.md`](docs/livraison-v1.0.0.md) | checklist de gel du dépôt et de livraison |
 
