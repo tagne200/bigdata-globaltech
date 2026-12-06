@@ -111,3 +111,50 @@ Average block replication:	3.0
 Missing blocks:		0
 Corrupt blocks:		0
 ```
+
+## 4. Panne pendant un job Spark
+
+Rejeu de l'ingestion bronze de J1 sur YARN (idempotent, BG-25). Le job « reference » tourne avec
+3 DataNodes ; pendant le job « panne », le script arrête datanode2 en plein job.
+
+### Job « reference » : 17:18:41 à 17:19:13, 32 s, code retour 0
+
+- Application YARN : application_1796551111068_0008
+- Lignes mentionnant un DataNode injoignable (exceptions comprises) dans les journaux YARN : 0
+- Tâches relancées par Spark : 0
+
+```
+BILAN source=commandes livraison=J1 ingest_date=2026-02-01 lues=101200 mal_formees=56 ecrites=101200 total_table=101200
+BILAN source=produits livraison=J1 ingest_date=2026-02-01 lues=592 mal_formees=0 ecrites=592 total_table=592
+BILAN source=clients livraison=J1 ingest_date=2026-02-01 lues=5127 mal_formees=0 ecrites=5127 total_table=5127
+BILAN source=logs_web livraison=J1 ingest_date=2026-02-01 lues=50000 mal_formees=0 ecrites=50000 total_table=50000
+```
+
+### Job « panne » : 17:24:28 à 17:25:00, 32 s, code retour 0
+
+- Application YARN : application_1796551111068_0009
+- Lignes mentionnant un DataNode injoignable (exceptions comprises) dans les journaux YARN : 3 (un seul événement, voir ci-dessous)
+- Tâches relancées par Spark : 0
+
+```
+BILAN source=commandes livraison=J1 ingest_date=2026-02-01 lues=101200 mal_formees=56 ecrites=101200 total_table=101200
+BILAN source=produits livraison=J1 ingest_date=2026-02-01 lues=592 mal_formees=0 ecrites=592 total_table=592
+BILAN source=clients livraison=J1 ingest_date=2026-02-01 lues=5127 mal_formees=0 ecrites=5127 total_table=5127
+BILAN source=logs_web livraison=J1 ingest_date=2026-02-01 lues=50000 mal_formees=0 ecrites=50000 total_table=50000
+```
+
+Chronologie (heure de Paris). Sources : script, journal du DataNode (`docker compose logs datanode2`),
+journaux YARN de l'exécuteur (`yarn logs -applicationId application_1796551111068_0009`) et `docker inspect` :
+
+| Heure | Événement | Source |
+|---|---|---|
+| 17:24:28 | Lancement du job | script |
+| 17:24:39 | Application à l'état RUNNING | script (`yarn application -status`) |
+| 17:24:47,9 | `shutdownDatanode command received (upgrade=false). Shutting down Datanode...` | journal du DataNode |
+| 17:24:49,0 | `Exiting Datanode`, puis `SHUTDOWN_MSG` | journal du DataNode |
+| 17:24:49 | L'exécuteur lit `commandes_J1_part-0001.csv` : `Failed to connect to /172.18.0.2:9866 ... add to deadNodes and continue`, puis lit une autre copie | journal YARN de l'exécuteur |
+| 17:24:49,2 | Docker relance le conteneur (`RestartCount` = 1, `restart: unless-stopped`) | `docker inspect` |
+| 17:24:52,9 | DataNode réenregistré, rapport de blocs envoyé au NameNode : **environ 4 s d'absence** | journal du DataNode |
+| 17:25:00 | Fin du job, code retour 0, lignes `BILAN` identiques à la référence | script |
+
+La première version du script vérifiait la présence du DataNode avec `hdfs dfsadmin -getDatanodeInfo`. Chaque appel démarre une JVM (2 à 3 s), c'est trop lent pour voir une absence de 4 s. Ce contrôle a été retiré ; les heures ci-dessus viennent des journaux.

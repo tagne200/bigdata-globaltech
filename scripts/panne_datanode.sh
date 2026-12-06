@@ -12,6 +12,14 @@
 #   docker compose exec spark-client bash scripts/panne_datanode.sh apres
 #   docker compose exec spark-client bash scripts/panne_datanode.sh nettoyer  # facultatif
 #
+# Panne pendant un job Spark sur YARN (rejeu de l'ingestion bronze de J1, idempotent) :
+#   docker compose exec spark-client bash scripts/panne_datanode.sh job reference
+#   docker compose exec spark-client bash scripts/panne_datanode.sh job panne
+# En mode « panne », le script arrête lui-même le DataNode 8 s après le passage du job à l'état
+# RUNNING (hdfs dfsadmin -shutdownDatanode), ce qui date l'arrêt à la seconde près. Docker relance
+# ensuite le conteneur tout seul (restart: unless-stopped) ; le délai se lit dans son journal.
+# Les résultats s'ajoutent à docs/preuves/BG-57-panne-datanode.md (section 4).
+#
 # Chaque temps ajoute ses mesures à docs/preuves/BG-57-panne-datanode.md (le temps « avant »
 # recommence le fichier). Les fichiers de test sont dans /tmp/bg57 sur HDFS, hors des couches
 # de données : le test ne touche ni bronze, ni silver, ni gold.
@@ -21,6 +29,7 @@ cd "$(dirname "$0")/.."
 
 PHASE="${1:-}"
 DN_ARRETE="${2:-datanode2}"          # nom du DataNode arrêté, pour le rapport seulement
+DN_JOB=datanode2                     # DataNode arrêté par le script en mode « job panne »
 HDFS_DIR=/tmp/bg57
 FICHIER="${HDFS_DIR}/fichier_300mo.bin"           # 3 blocs : 128 + 128 + 44 Mo
 ECRIT="${HDFS_DIR}/ecrit_pendant_panne.bin"       # écrit alors que le DataNode est arrêté
@@ -82,6 +91,46 @@ lire() {
   else
     echo "ÉCHEC de lecture ou md5 différent (${somme:-aucun}) après $(( $(ms) - debut )) ms"
   fi
+}
+
+
+# ---------------------------------------------------------------------------------- job
+# Lance le rejeu de l'ingestion bronze de J1 sur YARN et note durée, code retour, lignes BILAN
+# et traces côté exécuteurs d'un DataNode injoignable (journaux YARN agrégés).
+lancer_job() {
+  local mode="$1" debut fin code app traces
+  rm -f "${LOCAL}/job_${mode}.fini"
+  debut=$(sec)
+  set +e
+  spark-submit --conf spark.ui.showConsoleProgress=false src/bronze/ingestion.py --livraison J1 \
+    > "${LOCAL}/job_${mode}.log" 2>&1
+  code=$?
+  set -e
+  fin=$(sec)
+  app=$(grep -o 'application_[0-9]*_[0-9]*' "${LOCAL}/job_${mode}.log" | head -1 || true)
+  traces="?"
+  if [ -n "${app}" ]; then
+    local essai_logs
+    for essai_logs in 1 2 3 4 5 6; do   # YARN agrège les journaux des exécuteurs après la fin du job
+      sleep 10
+      yarn logs -applicationId "${app}" > "${LOCAL}/job_${mode}.yarn.log" 2>/dev/null && [ -s "${LOCAL}/job_${mode}.yarn.log" ] && break
+    done
+    traces=$(cat "${LOCAL}/job_${mode}.yarn.log" "${LOCAL}/job_${mode}.log" 2>/dev/null \
+      | grep -cE "Excluding datanode|createBlockOutputStream|Failed to connect to|Connection refused|No route to host" || true)
+  fi
+  {
+    echo "### Job « ${mode} » : $(hhmmss "${debut}") à $(hhmmss "${fin}"), $(( fin - debut )) s, code retour ${code}"
+    echo ""
+    echo "- Application YARN : ${app:-?}"
+    echo "- Lignes mentionnant un DataNode injoignable (exceptions comprises) dans les journaux YARN : ${traces}"
+    echo "- Tâches relancées par Spark : $(grep -c 'Lost task' "${LOCAL}/job_${mode}.log" || true)"
+    echo ""
+    echo '```'
+    grep '^BILAN' "${LOCAL}/job_${mode}.log" || echo "(aucune ligne BILAN)"
+    echo '```'
+    echo ""
+  } >> "${RAPPORT}"
+  echo "${code}" > "${LOCAL}/job_${mode}.fini"
 }
 
 case "${PHASE}" in
@@ -244,13 +293,63 @@ apres)
   echo "Test terminé. Résultat : ${RAPPORT}"
   ;;
 
+job)
+  case "${2:-}" in
+    reference)
+      grep -q "^## 4\." "${RAPPORT}" 2>/dev/null || {
+        echo ""; echo "## 4. Panne pendant un job Spark"; echo ""
+        echo "Rejeu de l'ingestion bronze de J1 sur YARN (idempotent, BG-25). Le job « reference » tourne avec"
+        echo "3 DataNodes ; pendant le job « panne », le script arrête ${DN_JOB} en plein job."
+        echo ""
+      } >> "${RAPPORT}"
+      lancer_job reference
+      tail -n 12 "${RAPPORT}"
+      ;;
+    panne)
+      lancer_job panne &
+      PID_JOB=$!
+      T0=$(sec); APP=""
+      while [ $(( $(sec) - T0 )) -lt 180 ]; do
+        APP=$(grep -o 'application_[0-9]*_[0-9]*' "${LOCAL}/job_panne.log" 2>/dev/null | head -1 || true)
+        [ -n "${APP}" ] && yarn application -status "${APP}" 2>/dev/null | grep -q "State : RUNNING" && break
+        sleep 1
+      done
+      DEBUT_RUNNING=$(sec)
+      sleep 8
+      ARRET=$(sec)
+      hdfs dfsadmin -shutdownDatanode "${DN_JOB}:9867" || true
+      wait "${PID_JOB}" || true
+      # Chaque appel hdfs démarre une JVM (2 à 3 s) : trop lent pour suivre une relance Docker de
+      # quelques secondes. Les heures exactes d'arrêt et de relance se lisent dans le journal du
+      # DataNode : docker compose logs datanode2 | Select-String "shutdownDatanode|SHUTDOWN_MSG|block report"
+      {
+        echo "Chronologie de la panne pendant le job « panne » (heure de Paris) :"
+        echo ""
+        echo "- $(hhmmss "${DEBUT_RUNNING}") : application ${APP:-?} à l'état RUNNING"
+        echo "- $(hhmmss "${ARRET}") : \`hdfs dfsadmin -shutdownDatanode ${DN_JOB}:9867\`"
+        echo "- fin du job : voir l'en-tête du job « panne » ci-dessus ; code retour $(cat "${LOCAL}/job_panne.fini" 2>/dev/null || echo '?')"
+        echo "- DataNodes vivants après le job : $(nb_vivants)"
+        echo ""
+        echo "Ce que les exécuteurs ont vu du DataNode arrêté (journaux YARN) :"
+        echo ""
+        echo '```'
+        grep -hE "WARN DFSClient: Failed to connect to|Excluding datanode" "${LOCAL}/job_panne.yarn.log" "${LOCAL}/job_panne.log" 2>/dev/null \
+          | cut -c1-220 || echo "(aucune)"
+        echo '```'
+        echo ""
+      } | tee -a "${RAPPORT}"
+      ;;
+    *) echo "Usage : bash scripts/panne_datanode.sh job reference | panne" >&2; exit 2 ;;
+  esac
+  ;;
+
 nettoyer)
   hdfs dfs -rm -r -f -skipTrash "${HDFS_DIR}"
   rm -rf "${LOCAL}"
   ;;
 
 *)
-  echo "Usage : bash scripts/panne_datanode.sh avant | pendant | apres | nettoyer [nom_du_datanode]" >&2
+  echo "Usage : bash scripts/panne_datanode.sh avant | pendant | apres | job <reference|panne> | nettoyer" >&2
   exit 2
   ;;
 esac
