@@ -1,94 +1,89 @@
-# Squelette projet Big Data : GlobalTech Industries
+# Plateforme Big Data GlobalTech Industries
 
-Le code initial ne contient volontairement pas la solution. Objectif : ingestion, couches bronze / silver / gold, analyses batch, streaming capteurs (voir l'énoncé).
+Prototype de plateforme de pilotage logistique et industriel fondé sur **Hadoop 3.5.0 (HDFS, YARN)** et **Apache Spark 3.5.3**, réalisé dans le cadre du module « Big Data et traitement massif » (projet noté, équipe de 3).
 
-## Données
-
-Les données sont livrées en trois fois, aux jalons **J1, J2 et J3**. Elles sont produites par un générateur à graine fixe : un même jour livré deux fois est strictement identique (utile pour tester le rejeu sans doublon).
-
-`data/echantillon/J1/` contient un **petit échantillon** (100 000 commandes) de même structure que les vraies livraisons, pour développer en local en attendant J1. Les volumes réels sont d'environ 4 millions de commandes par livraison.
-
-Les anomalies ne sont pas listées : à vous de les découvrir, de les mesurer et de les traiter.
-
-### Organisation d'une livraison
+Il collecte quatre sources batch (commandes, produits, clients, logs web) et un flux de capteurs, les nettoie et les historise, puis calcule des indicateurs métier. Chaque couche vérifie ses propres comptages et laisse une trace dans une table d'audit.
 
 ```
-J1/
-  commandes/commandes_J1_part-0001.csv ...   en-tête répété dans chaque part
-  produits/produits_J1.csv
-  clients/clients_J1.csv
-  logs_web/access_J1_part-0001.log ...
-  capteurs/capteurs_20260131T080005.jsonl ... un fichier par tranche de 5 s
+sources -> landing -> bronze -> silver -> gold (étoile + 7 KPI)        capteurs -> streaming -> alertes
+                          \-> rejects (lignes écartées avec motif)            audit : une ligne par exécution
 ```
 
-| Livraison | Commandes | Produits | Clients |
-|---|---|---|---|
-| J1 | janvier 2026 | historique complet des versions jusqu'au 31/01/2026 | extraction complète |
-| J2 | février 2026 | nouvelles versions uniquement (delta) | nouveaux clients et mises à jour (delta) |
-| J3 | mars 2026 | nouvelles versions uniquement (delta) | delta |
+Schéma complet et justification des choix : [`docs/architecture.md`](docs/architecture.md).
 
-### Dictionnaire des fichiers bruts
+## Démarrer en moins de 10 minutes
 
-**Commandes** (CSV, séparateur virgule, UTF-8)
+Prérequis : Windows 10/11, Docker Desktop (WSL 2), Git, 15 Go de disque. Détails : [`docs/demarrage.md`](docs/demarrage.md).
 
-| Colonne | Description |
+```powershell
+git clone https://github.com/tagne200/bigdata-globaltech.git
+cd bigdata-globaltech
+docker compose build            # première fois : 5 à 15 min
+docker compose up -d            # cluster : 1 NameNode, 3 DataNodes, YARN, historique Spark
+docker compose exec spark-client bash scripts/smoke_test.sh   # vérifie HDFS, YARN, Spark
+```
+
+Interfaces : HDFS http://localhost:9870 · YARN http://localhost:8088 · historique Spark http://localhost:18080
+
+## Faire tourner la chaîne de bout en bout
+
+Les données du kit de l'enseignant ne sont **jamais versionnées** (`data/` est ignoré par Git) : les copier d'abord dans `data/` ([`docs/bronze.md`](docs/bronze.md), étape 0). Toutes les commandes se lancent dans le conteneur `spark-client`, et les jobs partent sur YARN.
+
+| Étape | Commande |
 |---|---|
-| `order_id` | identifiant de commande |
-| `order_ts` | date et heure de commande, ISO 8601 sans fuseau, heure de Paris |
-| `customer_id` | identifiant client |
-| `product_id` | identifiant produit |
-| `quantity` | quantité commandée |
-| `unit_price_eur` | prix unitaire facturé (EUR), après remise éventuelle |
-| `country` | pays de livraison, code ISO 3166-1 alpha-2 |
-| `warehouse_id` | entrepôt expéditeur |
-| `channel` | `web`, `edi`, `commercial`, `partenaire` |
-| `status` | `COMPLETED`, `SHIPPED`, `CANCELLED`, `RETURNED` |
+| 1. Déposer une livraison dans HDFS | `docker compose exec spark-client bash scripts/deposer_livraison.sh J1` |
+| 2. Bronze | `docker compose exec spark-client spark-submit src/bronze/ingestion.py --livraison J1` |
+| 3. Silver commandes | `docker compose exec spark-client spark-submit src/silver/commandes.py --livraison J1 --mois 2026-01` |
+| 3. Silver produits | `docker compose exec spark-client spark-submit src/silver/produits.py` |
+| 3. Silver clients | `docker compose exec -e PSEUDO_SEL=<16 caractères minimum> spark-client spark-submit src/silver/clients.py` |
+| 3. Silver logs web | `docker compose exec spark-client spark-submit src/silver/logs_web.py J1` |
+| 4. Gold (étoile + KPI) | `docker compose exec spark-client spark-submit src/gold/job.py` |
+| 5. Streaming capteurs | `docker compose exec spark-client spark-submit src/streaming/capteurs.py --disponible` |
 
-Le schéma peut évoluer d'une livraison à l'autre.
+Pour l'échantillon, l'étape 1 s'écrit `docker compose exec spark-client bash scripts/deposer_livraison.sh J1 data/echantillon/J1` : sans second argument, le script cherche `data/J1`.
 
-**Produits** (CSV) : une ligne = une version d'un produit.
+Le sel de pseudonymisation (`PSEUDO_SEL`) est un secret : il n'est jamais dans Git ([`docs/adr/004-pseudonymisation-clients.md`](docs/adr/004-pseudonymisation-clients.md)). Chaque job affiche une ligne `BILAN ...` et s'arrête en erreur (code 1) si ses contrôles de comptage échouent.
 
-| Colonne | Description |
+## Tests
+
+```powershell
+pip install -r requirements.txt     # pyspark 3.5.3 et pytest ; Java 17 requis
+python -m pytest -q
+```
+
+Les tests utilisent un Spark local (le traitement final, lui, tourne sur YARN). La CI GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) lance les mêmes tests à chaque pull request.
+
+## Configuration
+
+Chemins HDFS, dates de livraison et seuils métier sont dans [`conf/app.json`](conf/app.json). Une variable d'environnement `BG_*` surcharge une valeur sans modifier Git, par exemple `BG_GOLD__TOP_N=10`. Lecture et validation : [`src/config.py`](src/config.py).
+
+## Organisation du dépôt
+
+| Dossier | Contenu |
 |---|---|
-| `product_id`, `product_name` | identifiant et libellé |
-| `family`, `category` | famille et catégorie (peuvent changer dans le temps) |
-| `unit_price_eur` | prix catalogue (EUR) |
-| `updated_at` | date à partir de laquelle la version s'applique |
-| `extracted_at` | date et heure de l'extraction depuis le système source |
+| `src/bronze`, `src/silver`, `src/gold` | un dossier par couche |
+| `src/streaming`, `src/mapreduce`, `src/spark` | flux capteurs ; MapReduce et Spark du CA par pays (comparaison) |
+| `src/config.py`, `src/journal.py`, `src/audit.py` | configuration, journalisation, table d'audit |
+| `tests/` | tests pytest |
+| `scripts/` | dépôt des livraisons, smoke test, preuves de rejeu |
+| `docs/` | architecture, ADR, guides, preuves, rapport |
+| `docker/`, `docker-compose.yml` | cluster reproductible |
 
-**Clients** (CSV, champs texte éventuellement entre guillemets) : `customer_id, company_name, contact_first_name, contact_last_name, email, phone, country, city, segment, created_at, updated_at`. Contient des **données personnelles**.
+## Documentation
 
-**Logs web** (texte) : format Apache *combined*, suivi du temps de réponse en millisecondes.
-
-```
-203.0.113.12 - - [07/Jan/2026:14:21:03 +0100] "GET /catalogue/produit/P00042 HTTP/1.1" 200 5123 "-" "Mozilla/5.0 ..." 84
-```
-
-**Capteurs** (JSON Lines) : `event_id, sensor_id, machine_id, site, country, metric, value, unit, event_time` (ISO 8601 avec fuseau). Le nom de fichier donne l'heure d'arrivée ; `event_time` donne l'heure de mesure.
-
-### Règles métier
-
-| Règle | Valeur |
+| Document | Contenu |
 |---|---|
-| Fuseau horaire de référence | Europe/Paris |
-| Prix applicable | version produit en vigueur à `order_ts` (SCD type 2) |
-| Seuils d'alerte capteurs | température > 85 °C, vibration > 12 mm/s, pression > 8 bar |
-| Chiffre d'affaires | `quantity × unit_price_eur`, commandes non annulées |
+| [`docs/architecture.md`](docs/architecture.md) | architecture, flux, arborescence HDFS, choix justifiés, reste à faire |
+| [`docs/modele-etoile.md`](docs/modele-etoile.md) | modèle gold, dictionnaire de la table de faits, 7 indicateurs |
+| [`docs/donnees-brutes.md`](docs/donnees-brutes.md) | dictionnaire des fichiers bruts fournis |
+| [`docs/profilage-J1.md`](docs/profilage-J1.md) | anomalies mesurées sur l'échantillon J1 |
+| [`docs/adr/`](docs/adr) | décisions d'architecture 001 à 005 |
+| [`docs/BG-48-comparaison-mapreduce-spark.md`](docs/BG-48-comparaison-mapreduce-spark.md) | MapReduce contre Spark |
+| [`docs/gold-explain.md`](docs/gold-explain.md) | trois plans d'exécution commentés |
+| [`docs/rapport-technique.md`](docs/rapport-technique.md) | rapport technique |
+| [`docs/soutenance.md`](docs/soutenance.md) | plan de la soutenance et démonstration |
+| [`docs/livraison-v1.0.0.md`](docs/livraison-v1.0.0.md) | checklist de gel du dépôt et de livraison |
 
-## Simuler le flux capteurs
+## Équipe et règles de travail
 
-`tools/stream_replay.py` dépose un fichier toutes les 5 s dans un dossier d'atterrissage (dépôt atomique : Spark ne lit jamais un fichier à moitié copié).
-
-```bash
-# en local
-python tools/stream_replay.py --src data/echantillon/J1/capteurs --dest /tmp/landing/capteurs
-# vers HDFS, depuis un conteneur qui dispose de la commande hdfs
-python tools/stream_replay.py --src /opt/project/data/J1/capteurs --hdfs-dest /data/landing/capteurs
-# accéléré x10 ; reprise à partir du 200e fichier (test de reprise après arrêt)
-python tools/stream_replay.py --src ... --dest ... --speed 10 --start-at 200
-```
-
-## Remarques sur le squelette
-
-- `docker-compose.yml` lance Spark en mode *standalone*. Le lot 1 demande un cluster HDFS + YARN (NameNode, au moins 2 DataNodes, ResourceManager, NodeManagers, Spark History Server) : ce fichier est un point de départ à remplacer.
-- Les images `bitnami/*` ne sont plus publiées sur `docker.io/bitnami` depuis septembre 2025 : choisissez vos images et justifiez ce choix.
+TAMO FOTSO Michel Darryl, Kenneth TAGNE Nathan, NGO NGWA Suzanne. Rien n'arrive sur `main` sans pull request relue par un autre membre et CI verte : voir [`CONTRIBUTING.md`](CONTRIBUTING.md).
