@@ -4,7 +4,6 @@
 from collections import Counter
 
 import pytest
-from pyspark.sql import SparkSession
 
 from src.spark.benchmark_bg50 import (
     jointure_classique,
@@ -13,20 +12,29 @@ from src.spark.benchmark_bg50 import (
 )
 
 
+REGLAGES_MODULE = {
+    "spark.sql.shuffle.partitions": "4",
+    "spark.sql.adaptive.enabled": "false",
+    "spark.sql.autoBroadcastJoinThreshold": "-1",
+}
+
+
 @pytest.fixture(scope="module")
-def spark():
-    session = (
-        SparkSession.builder
-        .master("local[2]")
-        .appName("Tests-BG-50")
-        .config("spark.sql.shuffle.partitions", "4")
-        .config("spark.sql.adaptive.enabled", "false")
-        .config("spark.sql.autoBroadcastJoinThreshold", "-1")
-        .getOrCreate()
-    )
-    session.sparkContext.setLogLevel("ERROR")
-    yield session
-    session.stop()
+def spark(spark):
+    """Réutilise la session commune de conftest.py, avec les réglages de ce module.
+
+    Ne jamais appeler stop() ici : la session est partagée par tous les modules de tests.
+    Les réglages d'origine sont restaurés à la fin du module.
+    """
+    avant = {cle: spark.conf.get(cle, None) for cle in REGLAGES_MODULE}
+    for cle, valeur in REGLAGES_MODULE.items():
+        spark.conf.set(cle, valeur)
+    yield spark
+    for cle, valeur in avant.items():
+        if valeur is None:
+            spark.conf.unset(cle)
+        else:
+            spark.conf.set(cle, valeur)
 
 
 @pytest.fixture
