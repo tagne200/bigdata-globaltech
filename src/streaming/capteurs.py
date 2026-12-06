@@ -4,7 +4,7 @@
   BG-42  LIRE le flux déposé par tools/stream_replay.py dans /data/landing/capteurs,
          typer les événements et repérer les lignes invalides ;
   BG-43  WATERMARK de 6 minutes, DÉDUPLICATION des event_id, AGRÉGATS par fenêtre de 1 min ;
-  BG-44  alertes sur seuils (à venir) ;
+  BG-44  ALERTES sur seuils : température > 85 °C, vibration > 12 mm/s, pression > 8 bar ;
   BG-45  écriture idempotente et reprise après arrêt (à venir).
 
 Lancement (dans le conteneur spark-client, le job part sur YARN) :
@@ -12,6 +12,8 @@ Lancement (dans le conteneur spark-client, le job part sur YARN) :
     spark-submit src/streaming/capteurs.py --disponible
     # contrôle de la lecture seule (BG-42)
     spark-submit src/streaming/capteurs.py --etape lecture --disponible
+    # alertes affichées au fil de l'eau (BG-44)
+    spark-submit src/streaming/capteurs.py --etape alertes --disponible
     # flux continu, arrêt automatique au bout de 120 s
     spark-submit src/streaming/capteurs.py --duree 120
 
@@ -44,6 +46,14 @@ WATERMARK = "6 minutes"
 # 180 capteurs envoient chacun ~6 mesures par minute : une fenêtre de 1 min contient
 # assez de points pour une moyenne utile, et reste assez courte pour réagir vite.
 TAILLE_FENETRE = "1 minute"
+
+# BG-44. Seuils d'alerte imposés par l'énoncé (lot 5). Dépassement STRICT : une valeur
+# égale au seuil n'est pas une alerte (« température > 85 °C »).
+SEUILS = {
+    "temperature": 85.0,  # °C
+    "vibration": 12.0,    # mm/s
+    "pression": 8.0,      # bar
+}
 
 # Métriques connues et unités attendues (README du kit, profilage J1).
 # Attention : la pression s'appelle "pression", pas "pressure".
@@ -176,6 +186,34 @@ def agreger_par_fenetre(df: DataFrame, taille: str = TAILLE_FENETRE) -> DataFram
     )
 
 
+def seuil_de(metrique):
+    """Seuil d'alerte de la métrique (null si la métrique n'a pas de seuil)."""
+    seuil = F.lit(None).cast("double")
+    for nom, valeur in SEUILS.items():
+        seuil = F.when(metrique == nom, F.lit(valeur)).otherwise(seuil)
+    return seuil
+
+
+def detecter_alertes(df: DataFrame) -> DataFrame:
+    """Une alerte par mesure qui dépasse le seuil de sa métrique (BG-44).
+
+    Branchée APRÈS la déduplication : un event_id renvoyé ne déclenche pas une seconde alerte.
+    Alerte par mesure et non par fenêtre : elle part dès le micro-lot où la mesure arrive,
+    sans attendre la fermeture d'une fenêtre (environ 7 min avec le watermark), et une moyenne
+    sur une minute pourrait masquer un pic isolé.
+    Mesuré sur J1 : 20 dépassements par métrique, comme annoncé par le profilage.
+    """
+    return (
+        df.withColumn("seuil", seuil_de(F.col("metrique")))
+        .filter(F.col("valeur") > F.col("seuil"))
+        .select("event_id", F.col("horodatage").alias("horodatage_mesure"),
+                "site", "country", "machine_id", "sensor_id", "metrique", "unit",
+                "valeur", "seuil",
+                F.round(F.col("valeur") - F.col("seuil"), 3).alias("depassement"),
+                F.current_timestamp().alias("detectee_le"))
+    )
+
+
 def bilan_du_lot(lot: DataFrame, id_lot: int) -> dict:
     """Comptages d'un micro-lot : lus, valides, invalides et détail par motif."""
     lignes = lot.select(F.size("motifs").alias("n"), "motifs").groupBy().agg(
@@ -214,6 +252,15 @@ def afficher_fenetres(lot: DataFrame, id_lot: int) -> None:
               flush=True)
 
 
+def afficher_alertes(lot: DataFrame, id_lot: int) -> None:
+    """Une ligne ALERTES par micro-lot, avec le détail par métrique."""
+    par_metrique = {r["metrique"]: r["n"] for r in
+                    lot.groupBy("metrique").agg(F.count(F.lit(1)).alias("n")).collect()}
+    detail = " ".join(f"{m}={par_metrique.get(m, 0)}" for m in METRIQUES)
+    print(f"ALERTES capteurs lot={id_lot} alertes={sum(par_metrique.values())} {detail}",
+          flush=True)
+
+
 def lignes_ecartees_par_le_watermark(requete) -> int:
     """Somme des événements jugés trop en retard (métrique Spark numRowsDroppedByWatermark)."""
     return sum(op.get("numRowsDroppedByWatermark", 0)
@@ -221,9 +268,10 @@ def lignes_ecartees_par_le_watermark(requete) -> int:
 
 
 def analyser_arguments(argv=None):
-    p = argparse.ArgumentParser(description="Flux capteurs (BG-42 lecture, BG-43 fenêtres)")
-    p.add_argument("--etape", choices=("lecture", "fenetres"), default="fenetres",
-                   help="lecture : contrôle des lignes (BG-42) ; fenetres : agrégats (BG-43)")
+    p = argparse.ArgumentParser(description="Flux capteurs (BG-42 à BG-44)")
+    p.add_argument("--etape", choices=("lecture", "fenetres", "alertes"), default="fenetres",
+                   help="lecture : contrôle des lignes (BG-42) ; fenetres : agrégats (BG-43) ; "
+                        "alertes : dépassements de seuil (BG-44)")
     p.add_argument("--landing", default="/data/landing/capteurs")
     p.add_argument("--checkpoint", default=None,
                    help="état du flux (défaut : /checkpoints/capteurs/<etape>)")
@@ -250,6 +298,9 @@ def main(argv=None) -> int:
     evenements = preparer_evenements(lire_flux(spark, args.landing, args.max_fichiers))
     if args.etape == "lecture":
         flux, traiter = evenements, afficher_bilan
+    elif args.etape == "alertes":
+        flux = detecter_alertes(dedoublonner(evenements_valides(evenements), args.watermark))
+        traiter = afficher_alertes
     else:
         flux = agreger_par_fenetre(dedoublonner(evenements_valides(evenements), args.watermark))
         traiter = afficher_fenetres
@@ -269,7 +320,7 @@ def main(argv=None) -> int:
     else:
         requete.awaitTermination()
 
-    if args.etape == "fenetres":
+    if args.etape in ("fenetres", "alertes"):
         print(f"WATERMARK capteurs retard_tolere={args.watermark} "
               f"evenements_ecartes_en_retard={lignes_ecartees_par_le_watermark(requete)}",
               flush=True)

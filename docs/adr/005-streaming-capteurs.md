@@ -1,6 +1,6 @@
 # ADR-005 : flux des capteurs (lecture, watermark, déduplication, fenêtres)
 
-- **Statut** : proposé (BG-42, BG-43). Complété par BG-44 (alertes) et BG-45 (écriture, reprise).
+- **Statut** : proposé (BG-42 à BG-44). Complété par BG-45 (écriture idempotente, reprise).
 - **Date** : 25 novembre 2026
 - **Auteur** : TAMO FOTSO Michel Darryl
 - **Code** : `src/streaming/capteurs.py` · **Tests** : `tests/test_capteurs_streaming.py`
@@ -71,6 +71,20 @@ l'écriture idempotente de BG-45.
 Contrôle : pour chaque fenêtre publiée, le flux donne exactement le même nombre de mesures que le
 calcul batch de référence (08:00 = 1 082, 08:01 = 1 075, 08:02 = 1 041).
 
+## Décision 5 : alertes par mesure, après déduplication (BG-44)
+
+Seuils de l'énoncé, dépassement **strict** : température > 85 °C, vibration > 12 mm/s,
+pression > 8 bar. Une alerte contient la mesure, son seuil et l'écart (`depassement`).
+
+| Choix | Justification |
+|---|---|
+| Alerte **par mesure**, pas par fenêtre | Elle part dans le micro-lot où la mesure arrive (environ 10 s). Une alerte sur la moyenne d'une fenêtre attendrait la fermeture de la fenêtre (environ 7 min avec le watermark), et la moyenne d'une minute peut masquer un pic isolé. |
+| Branchée **après** la déduplication | Un `event_id` renvoyé ne déclenche pas une seconde alerte (testé). |
+| Après le filtre des valeurs hors plage | La sentinelle -999 ne produit ni alerte ni fausse moyenne. |
+
+Mesuré sur J1 : **60 alertes = 20 par métrique**, exactement le chiffre annoncé par le profilage,
+réparties sur les micro-lots 2 à 8, au fil de l'arrivée des fichiers.
+
 ## Points d'attention mesurés
 
 1. **Deux opérateurs à état enchaînés** (déduplication puis fenêtres) : Spark 3.5 filtre les
@@ -85,6 +99,5 @@ calcul batch de référence (08:00 = 1 082, 08:01 = 1 075, 08:02 = 1 041).
 
 ## Conséquences
 
-- BG-44 branchera les alertes sur les événements dédupliqués (pas de double alerte pour un renvoi).
 - BG-45 remplacera l'affichage par une écriture idempotente dans `/data/gold`, avec un checkpoint
   par requête dans `/checkpoints/capteurs/`.

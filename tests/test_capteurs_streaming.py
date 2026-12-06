@@ -206,3 +206,40 @@ def test_flux_watermark_deduplication_et_retard(spark, tmp_path):
 
     assert [(r["debut"], r["nb_mesures"], r["valeur_moyenne"]) for r in ecrites] == [("08:00", 2, 15.0)]
     assert lignes_ecartees_par_le_watermark(requete) == 1
+
+
+# ---------------------------------------------------------------- BG-44 : alertes sur seuils
+
+from src.streaming.capteurs import SEUILS, detecter_alertes  # noqa: E402
+
+
+def test_seuils_de_l_enonce():
+    assert SEUILS == {"temperature": 85.0, "vibration": 12.0, "pression": 8.0}
+
+
+@pytest.mark.parametrize("metrique, valeur, alerte", [
+    ("temperature", 85.01, True), ("temperature", 85.0, False),   # dépassement strict
+    ("vibration", 12.5, True), ("vibration", 12.0, False),
+    ("pression", 8.2, True), ("pression", 7.9, False),
+])
+def test_depassement_strict_du_seuil(spark, tmp_path, metrique, valeur, alerte):
+    df = lire_batch(spark, tmp_path, [evenement(metric=metrique, value=valeur)])
+    assert (detecter_alertes(dedoublonner(evenements_valides(df))).count() == 1) is alerte
+
+
+def test_contenu_d_une_alerte(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="T1", metric="temperature", value=91.5)])
+    (a,) = detecter_alertes(dedoublonner(evenements_valides(df))).collect()
+    assert (a["event_id"], a["metrique"], a["valeur"], a["seuil"], a["depassement"]) == \
+        ("T1", "temperature", 91.5, 85.0, 6.5)
+
+
+def test_un_renvoi_ne_declenche_pas_deux_alertes(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="T1", value=91.5),
+                                      evenement(event_id="T1", value=91.5)])
+    assert detecter_alertes(dedoublonner(evenements_valides(df))).count() == 1
+
+
+def test_la_sentinelle_ne_declenche_ni_alerte_ni_fenetre(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="X", metric="vibration", value=-999)])
+    assert evenements_valides(df).count() == 0
