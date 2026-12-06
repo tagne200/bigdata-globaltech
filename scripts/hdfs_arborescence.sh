@@ -9,7 +9,7 @@
 # Lancement manuel possible, depuis PowerShell à la racine du dépôt :
 #   docker compose exec spark-client bash scripts/hdfs_arborescence.sh
 #
-# Les droits par groupe et les quotas sont posés au ticket BG-26.
+# Les droits par groupe et les quotas sont posés ensuite par scripts/hdfs_droits_quotas.sh (BG-26).
 
 set -euo pipefail
 

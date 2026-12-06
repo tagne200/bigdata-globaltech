@@ -22,6 +22,10 @@ services:
     environment:
       ENSURE_NAMENODE_DIR: /data/hdfs/namenode   # formate HDFS au tout premier démarrage
       HADOOP_HEAPSIZE_MAX: 512m
+      # Droits HDFS (BG-26, docs/adr/006-droits-quotas-hdfs.md) : ACL activées et groupes déclarés
+      # au NameNode (correspondance statique utilisateur=groupes), identiques sur les 3 PC.
+      HDFS-SITE.XML_dfs.namenode.acls.enabled: "true"
+      CORE-SITE.XML_hadoop.user.group.static.mapping.overrides: "dr.who=;hadoop=data_eng;ingenieur=data_eng;analyste=analyst"
     ports:
       - "9870:9870"   # interface web HDFS
     volumes:
@@ -106,11 +110,12 @@ services:
         hdfs dfs -mkdir -p /spark-logs /tmp /user/hadoop &&
         hdfs dfs -chmod 1777 /spark-logs /tmp &&
         bash /opt/project/scripts/hdfs_arborescence.sh &&
+        (bash /opt/project/scripts/hdfs_droits_quotas.sh || echo "ATTENTION : droits et quotas HDFS non appliqués (BG-26)") &&
         echo "HDFS initialise"
     environment:
       WAITFOR: namenode:8020
     volumes:
-      # Arborescence du projet (lot 2, BG-23), créée à chaque démarrage (script idempotent).
+      # Arborescence (BG-23), puis droits et quotas (BG-26), posés à chaque démarrage (scripts idempotents).
       - ./scripts:/opt/project/scripts:ro
     depends_on:
       namenode:
