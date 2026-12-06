@@ -58,14 +58,23 @@ def test_json_invalide_ne_garde_que_ce_motif(spark, tmp_path):
     ({"event_time": "hier"}, "DATE_INVALIDE"),
     ({"event_time": None}, "DATE_INVALIDE"),
     ({"event_id": " "}, "EVENT_ID_MANQUANT"),
+    ({"value": -999}, "VALEUR_HORS_PLAGE"),
+    ({"metric": "vibration", "value": -1}, "VALEUR_HORS_PLAGE"),
+    ({"metric": "pression", "value": 51}, "VALEUR_HORS_PLAGE"),
 ])
 def test_motif_de_rejet(spark, tmp_path, champs, motif):
     (ligne,) = preparer(spark, tmp_path, [evenement(**champs)])
     assert ligne["motifs"] == [motif]
 
 
+def test_bornes_de_plage_incluses(spark, tmp_path):
+    lignes = preparer(spark, tmp_path, [evenement(event_id="A", metric="vibration", value=0),
+                                        evenement(event_id="B", metric="pression", value=50)])
+    assert [r["motifs"] for r in lignes] == [[], []]
+
+
 def test_metrique_normalisee(spark, tmp_path):
-    (ligne,) = preparer(spark, tmp_path, [evenement(metric=" Pression ")])
+    (ligne,) = preparer(spark, tmp_path, [evenement(metric=" Pression ", value=5.2)])
     assert ligne["motifs"] == []
     assert ligne["metrique"] == "pression"
 
@@ -197,3 +206,96 @@ def test_flux_watermark_deduplication_et_retard(spark, tmp_path):
 
     assert [(r["debut"], r["nb_mesures"], r["valeur_moyenne"]) for r in ecrites] == [("08:00", 2, 15.0)]
     assert lignes_ecartees_par_le_watermark(requete) == 1
+
+
+# ---------------------------------------------------------------- BG-44 : alertes sur seuils
+
+from src.streaming.capteurs import SEUILS, detecter_alertes  # noqa: E402
+
+
+def test_seuils_de_l_enonce():
+    assert SEUILS == {"temperature": 85.0, "vibration": 12.0, "pression": 8.0}
+
+
+@pytest.mark.parametrize("metrique, valeur, alerte", [
+    ("temperature", 85.01, True), ("temperature", 85.0, False),   # dépassement strict
+    ("vibration", 12.5, True), ("vibration", 12.0, False),
+    ("pression", 8.2, True), ("pression", 7.9, False),
+])
+def test_depassement_strict_du_seuil(spark, tmp_path, metrique, valeur, alerte):
+    df = lire_batch(spark, tmp_path, [evenement(metric=metrique, value=valeur)])
+    assert (detecter_alertes(dedoublonner(evenements_valides(df))).count() == 1) is alerte
+
+
+def test_contenu_d_une_alerte(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="T1", metric="temperature", value=91.5)])
+    (a,) = detecter_alertes(dedoublonner(evenements_valides(df))).collect()
+    assert (a["event_id"], a["metrique"], a["valeur"], a["seuil"], a["depassement"]) == \
+        ("T1", "temperature", 91.5, 85.0, 6.5)
+
+
+def test_un_renvoi_ne_declenche_pas_deux_alertes(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="T1", value=91.5),
+                                      evenement(event_id="T1", value=91.5)])
+    assert detecter_alertes(dedoublonner(evenements_valides(df))).count() == 1
+
+
+def test_la_sentinelle_ne_declenche_ni_alerte_ni_fenetre(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="X", metric="vibration", value=-999)])
+    assert evenements_valides(df).count() == 0
+
+
+# ---------------------------------------------------------------- BG-45 : écriture idempotente
+
+from src.streaming.capteurs import demarrer_ecritures, preparer_rejets, verifier_sorties  # noqa: E402
+
+
+def test_rejets_gardent_la_ligne_d_origine(spark, tmp_path):
+    df = lire_batch(spark, tmp_path, [evenement(event_id="A"), evenement(event_id="B", value=None),
+                                      "{pas du json"])
+    rejets = {r["event_id"]: r for r in preparer_rejets(df).collect()}
+    assert set(rejets) == {None, "B"}       # A est valide ; le JSON invalide n'a pas d'event_id
+    assert rejets["B"]["motifs"] == ["VALEUR_MANQUANTE"]
+    assert '"event_id":"B"' in rejets["B"]["ligne_origine"]
+    assert rejets[None]["ligne_origine"] == "{pas du json"
+
+
+def lancer_ecriture(spark, landing, racine):
+    evenements = preparer_evenements(lire_flux(spark, str(landing), max_fichiers=1))
+    requetes = demarrer_ecritures(evenements, str(racine / "gold"), str(racine / "rejects"),
+                                  str(racine / "checkpoints"), disponible=True)
+    for requete in requetes.values():
+        requete.awaitTermination()
+    return verifier_sorties(spark, str(racine / "gold"), str(racine / "rejects"))
+
+
+def test_reprise_et_lot_rejoue_sans_doublon(spark, tmp_path):
+    """Écriture, puis panne simulée : la validation du dernier lot de chaque requête est
+    effacée du checkpoint. Spark rejoue ces lots ; le sink les reconnaît, rien n'est ajouté."""
+    landing = tmp_path / "landing"
+    landing.mkdir()
+    fichiers = {
+        "capteurs_1.jsonl": [evenement(event_id="A", value=10, event_time="2026-01-31T08:00:10+01:00"),
+                             evenement(event_id="A", value=10, event_time="2026-01-31T08:00:10+01:00"),
+                             evenement(event_id="T", value=90, event_time="2026-01-31T08:00:20+01:00"),
+                             evenement(event_id="N", value=None)],
+        "capteurs_2.jsonl": [evenement(event_id="C", value=5, event_time="2026-01-31T08:10:00+01:00")],
+        "capteurs_3.jsonl": [evenement(event_id="E", value=7, event_time="2026-01-31T08:11:00+01:00")],
+    }
+    for i, (nom, lignes) in enumerate(fichiers.items()):
+        (landing / nom).write_text("\n".join(lignes) + "\n", encoding="utf-8")
+        os.utime(landing / nom, (1_000_000 + i * 60, 1_000_000 + i * 60))
+
+    avant = lancer_ecriture(spark, landing, tmp_path)
+    # fenêtre 08:00 (A dédoublonné + T) définitive ; alerte T (90 > 85) ; rejet N
+    assert avant == {"fenetres": 1, "doublons_fenetres": 0, "alertes": 1, "doublons_alertes": 0,
+                     "rejets": 1, "doublons_rejets": 0}
+
+    for requete in ("fenetres", "alertes", "rejets"):
+        commits = tmp_path / "checkpoints" / requete / "commits"
+        dernier = max(int(f.name) for f in commits.iterdir() if f.name.isdigit())
+        for f in (commits / str(dernier), commits / f".{dernier}.crc"):
+            if f.exists():
+                f.unlink()
+
+    assert lancer_ecriture(spark, landing, tmp_path) == avant
