@@ -1,6 +1,6 @@
 # Règles de contribution
 
-Rien n'arrive sur `main` sans pull request revue par un autre membre. Une vérification automatique (CI) s'y ajoutera au lot 8.
+Rien n'arrive sur `main` sans pull request revue par un autre membre. Une vérification automatique (CI, `.github/workflows/ci.yml`) lance les tests `pytest` sur chaque pull request : elle doit être verte avant la fusion.
 
 ## Qui relit qui
 

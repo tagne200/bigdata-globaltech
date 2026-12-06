@@ -4,5 +4,22 @@
   "delivery": "J1",
   "landing_dir_capteurs": "/tmp/landing/capteurs",
   "output_dir": "/opt/project/output",
-  "shuffle_partitions": 8
+  "shuffle_partitions": 8,
+  "livraisons": {"J1": "2026-02-01", "J2": "2026-03-01", "J3": "2026-04-01"},
+  "mois_livraison": {"J1": "2026-01", "J2": "2026-02", "J3": "2026-03"},
+  "hdfs": {
+    "landing_batch": "/data/landing/batch",
+    "bronze": "/data/bronze",
+    "silver": "/data/silver",
+    "rejects": "/data/rejects",
+    "gold": "/data/gold",
+    "audit": "/data/audit/runs"
+  },
+  "gold": {
+    "top_n": 5,
+    "fenetre_moyenne_mobile_jours": 7,
+    "seuil_incident_taux_erreur": 0.10,
+    "seuil_incident_min_requetes": 20
+  },
+  "journal": {"niveau": "INFO", "fichier": null}
 }
