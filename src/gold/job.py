@@ -25,6 +25,7 @@ from pyspark import StorageLevel
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
+from src.audit import auditer
 from src.config import charger_config, chemin_hdfs
 from src.gold.dimensions import construire_dim_client, construire_dim_date, construire_dim_produit
 from src.gold.fait_ventes import construire_fait_ventes
@@ -131,7 +132,10 @@ def main(argv=None):
     spark = SparkSession.builder.appName("gold").getOrCreate()
     run_id = uuid.uuid4().hex[:12]
     try:
-        bilan = construire_gold(spark, a.silver, a.gold, conf, run_id)
+        # Le bloc auditer écrit une ligne dans /data/audit/runs, que le job réussisse ou échoue (BG-56).
+        with auditer(spark, "gold", conf, run_id=run_id) as audit:
+            bilan = construire_gold(spark, a.silver, a.gold, conf, run_id)
+            audit.enregistrer(lignes_lues=bilan["commandes"], lignes_ecrites=bilan["fait_ventes"], details=bilan)
     except RuntimeError as erreur:
         log.error("ERREUR gold : %s", erreur)
         print(f"ERREUR gold run_id={run_id} : {erreur}", file=sys.stderr)
