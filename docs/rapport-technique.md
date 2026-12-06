@@ -78,7 +78,8 @@ BG-50, BG-51 et BG-52 sont fusionnés : traitement du skew sur P00042 par deux m
 - Configuration externalisée (`conf/app.json`, variables `BG_*`) et journalisation (`src/config.py`, `src/journal.py`).
 - Tests pytest : tests unitaires de chaque couche et cas limites de la gold ; la CI GitHub Actions les lance à chaque pull request (`.github/workflows/ci.yml`).
 - Table d'audit des exécutions : une ligne par exécution dans `/data/audit/runs` (durée, lignes lues et écrites, identifiant d'application YARN, statut), échecs compris (`src/audit.py`).
-- **À faire** : simulation de panne d'un DataNode avec fiche d'incident (symptôme, hypothèses, preuves, cause, correction, validation, prévention) ; brancher l'audit sur les jobs bronze et silver.
+- Panne d'un DataNode simulée et mesurée (BG-57) : le nœud est affiché mort 642 s après son dernier signal, et ses blocs sont retirés à 909 s ; 100 % des blocs restent alors à 2 copies, sans perte ni lecture en échec, et tout revient à 3 copies 153 s après le redémarrage. Un job Spark sur YARN pendant lequel le DataNode est arrêté se termine normalement, avec les mêmes comptages que sans panne. Fiche d'incident : `docs/incidents/BG-57-panne-datanode.md`.
+- **À faire** : brancher l'audit sur les jobs bronze et silver.
 
 ## 12. Limites et risques connus
 
@@ -88,4 +89,4 @@ BG-50, BG-51 et BG-52 sont fusionnés : traitement du skew sur P00042 par deux m
 
 ## 13. Conclusion
 
-La chaîne bronze, silver et gold est écrite de bout en bout, avec des contrôles de comptage à chaque couche, une trace d'audit et une CI. Il reste à fournir les preuves d'exécution sur le cluster (J2, J3, gold, plans), le volet performance et la simulation de panne avant la livraison finale.
+La chaîne bronze, silver et gold est écrite de bout en bout, avec des contrôles de comptage à chaque couche, une trace d'audit et une CI. Il reste à fournir les preuves d'exécution sur le cluster (J2, J3, gold, plans), et le volet performance avant la livraison finale.

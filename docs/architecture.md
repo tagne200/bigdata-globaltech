@@ -96,8 +96,8 @@ Un dossier racine par couche : les droits d'accès (BG-26, **à faire**) se pose
 |---|---|---|
 | Droits d'accès et quotas HDFS | BG-26 | à faire |
 | Ingestion et rejeu de J2 et J3 sur le cluster | lot 2 | le code les gère (`--livraison J2`), seule J1 est prouvée dans le dépôt |
-| Écriture idempotente et reprise du streaming, alertes sur seuil | BG-44, BG-45 | branche `feat/BG-44-45-alertes-reprise`, non fusionnée |
-| Benchmark naïf contre optimisé, correction du skew P00042 | BG-49, BG-50 | branches non fusionnées |
-| Erasure coding contre réplication 3 | lot 7 | à faire |
-| Simulation de panne d'un DataNode et fiche d'incident | lot 8 | à faire |
+| Écriture idempotente et reprise du streaming, alertes sur seuil | BG-44, BG-45 | fait : `docs/preuves/BG-45-reprise-streaming.md` |
+| Benchmark naïf contre optimisé, correction du skew P00042 | BG-49, BG-50 | fait : `docs/BG-49-resultats-v2.md`, `docs/BG-50-diagnostic-correction-skew.md` |
+| Erasure coding contre réplication 3 | BG-52 | fait : `docs/adr/007-erasure-coding.md`, `docs/preuves/BG-52-replication-vs-erasure-coding.md` |
+| Simulation de panne d'un DataNode et fiche d'incident | BG-57 | fait : `docs/incidents/BG-57-panne-datanode.md` |
 | Mesures réelles du job gold sur le cluster et plans `explain` | BG-41 | script prêt, sortie à coller dans `docs/preuves/` |
