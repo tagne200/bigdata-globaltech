@@ -1,0 +1,59 @@
+# Pipeline d'intégration continue (ticket BG-53).
+# À chaque pull request et à chaque fusion dans main, GitHub installe l'environnement
+# du projet et lance tous les tests pytest. Une PR dont les tests échouent ne doit pas être fusionnée.
+name: CI
+
+on:
+  pull_request:            # vérifie le code AVANT la fusion
+  push:
+    branches: [main]       # revérifie main après chaque fusion
+
+# Une nouvelle exécution sur la même branche annule la précédente (économise des minutes).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Droits minimaux : la CI lit le dépôt, elle n'a aucune raison d'écrire dedans.
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20    # un test Spark bloqué ne doit pas occuper la machine indéfiniment
+    steps:
+      # 1) récupère le code de la PR
+      - uses: actions/checkout@v4
+
+      # 2) Java 17 : PySpark 3.5 a besoin d'une JVM (8, 11 ou 17)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      # 3) Python 3.11 : version prise en charge par pyspark 3.5.3 ; le cache pip accélère les exécutions suivantes
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      # 4) mêmes versions que le cluster : pyspark 3.5.3 et pytest, fixées dans requirements.txt
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
+
+      # 5) contrôle rapide : un fichier Python qui ne compile pas fait échouer la CI en quelques secondes
+      - name: Vérifier la syntaxe
+        run: python -m compileall -q src tests tools
+
+      # 6) tous les tests (pytest.ini fixe le dossier tests/ et le PYTHONPATH) ; rapport JUnit pour le détail
+      - name: Lancer les tests
+        run: python -m pytest -q --junitxml=reports/junit.xml
+
+      # 7) conserve le rapport même en cas d'échec, pour comprendre quel test a cassé
+      - name: Publier le rapport de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-tests
+          path: reports/junit.xml
+          if-no-files-found: ignore
