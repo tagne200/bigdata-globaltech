@@ -4,26 +4,33 @@
 from collections import Counter
 
 import pytest
-from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
 from src.mapreduce.mapper_ca import traiter_ligne
 from src.spark.ca_par_pays import analyser_commandes
 
 
+REGLAGES_MODULE = {
+    "spark.sql.shuffle.partitions": "2",
+}
+
+
 @pytest.fixture(scope="module")
-def spark():
-    """Demarre un petit Spark local uniquement pour les tests."""
-    session = (
-        SparkSession.builder
-        .master("local[2]")
-        .appName("Tests-BG-47")
-        .config("spark.ui.enabled", "false")
-        .config("spark.sql.shuffle.partitions", "2")
-        .getOrCreate()
-    )
-    yield session
-    session.stop()
+def spark(spark):
+    """Réutilise la session commune de conftest.py, avec les réglages de ce module.
+
+    Ne jamais appeler stop() ici : la session est partagée par tous les modules de tests.
+    Les réglages d'origine sont restaurés à la fin du module.
+    """
+    avant = {cle: spark.conf.get(cle, None) for cle in REGLAGES_MODULE}
+    for cle, valeur in REGLAGES_MODULE.items():
+        spark.conf.set(cle, valeur)
+    yield spark
+    for cle, valeur in avant.items():
+        if valeur is None:
+            spark.conf.unset(cle)
+        else:
+            spark.conf.set(cle, valeur)
 
 
 # Meme format CSV que dans BG-46.
