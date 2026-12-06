@@ -102,8 +102,11 @@ def construire_gold(spark, silver, gold, conf, run_id):
             tailles_kpi[nom] = spark.read.parquet(f"{gold}/kpi/{nom}").count()
             log.info("kpi %s : %d lignes", nom, tailles_kpi[nom])
 
+        # L'heure est mise en texte côté Spark (fuseau de la session) : collect() convertirait sinon le
+        # timestamp dans le fuseau du conteneur (UTC) et le journal afficherait 13:00 au lieu de 14:00.
         heures_incident = (spark.read.parquet(f"{gold}/kpi/incidents_web_heure")
-                           .filter(F.col("incident")).orderBy("heure").collect())
+                           .filter(F.col("incident")).orderBy("heure")
+                           .withColumn("heure", F.date_format("heure", "yyyy-MM-dd HH:mm")).collect())
         for h in heures_incident[:10]:
             log.warning("incident web détecté : %s, %d requêtes, %.1f %% d'erreurs 5xx",
                         h["heure"], h["nb_requetes"], 100 * float(h["taux_5xx"]))
@@ -130,6 +133,7 @@ def main(argv=None):
 
     log = configurer_journal("gold", conf=conf)
     spark = SparkSession.builder.appName("gold").getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")   # sinon plus de 6 000 lignes de journal Spark
     run_id = uuid.uuid4().hex[:12]
     try:
         # Le bloc auditer écrit une ligne dans /data/audit/runs, que le job réussisse ou échoue (BG-56).
