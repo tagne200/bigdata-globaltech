@@ -31,14 +31,12 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from src.config import charger_config
+
 # Date logique de chaque livraison : le 1er du mois qui suit les commandes livrées.
 # J1 = commandes de janvier 2026, livrées le 1er février, etc.
-# (à déplacer dans la configuration externalisée au ticket BG-54)
-DATES_LIVRAISON = {
-    "J1": "2026-02-01",
-    "J2": "2026-03-01",
-    "J3": "2026-04-01",
-}
+# Valeurs externalisées dans conf/app.json (clé "livraisons", ticket BG-54).
+DATES_LIVRAISON = charger_config()["livraisons"]
 
 # Sources batch et format brut. Les capteurs n'en font pas partie :
 # ils arrivent en flux continu et sont traités au lot 5 (streaming).
