@@ -40,6 +40,8 @@ Les données du kit de l'enseignant ne sont **jamais versionnées** (`data/` est
 | 4. Gold (étoile + KPI) | `docker compose exec spark-client spark-submit src/gold/job.py` |
 | 5. Streaming capteurs | `docker compose exec spark-client spark-submit src/streaming/capteurs.py --disponible` |
 
+Pour l'échantillon, l'étape 1 s'écrit `docker compose exec spark-client bash scripts/deposer_livraison.sh J1 data/echantillon/J1` : sans second argument, le script cherche `data/J1`.
+
 Le sel de pseudonymisation (`PSEUDO_SEL`) est un secret : il n'est jamais dans Git ([`docs/adr/004-pseudonymisation-clients.md`](docs/adr/004-pseudonymisation-clients.md)). Chaque job affiche une ligne `BILAN ...` et s'arrête en erreur (code 1) si ses contrôles de comptage échouent.
 
 ## Tests

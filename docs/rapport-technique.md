@@ -46,7 +46,7 @@ Jobs `src/silver/commandes.py`, `produits.py`, `clients.py`, `logs_web.py`. Pour
 
 ## 7. Couche gold (lot 4)
 
-Modèle en étoile (`docs/modele-etoile.md`) : `fait_ventes` au grain de la commande, `dim_date`, `dim_produit` (une ligne par version), `dim_client`. Le prix catalogue applicable est celui de la version en vigueur à la date de commande (borne de début incluse, de fin exclue). Sept indicateurs, dont un top N par pays (fonction de fenêtre), une moyenne mobile sur 7 jours et la détection d'incident web à l'heure.
+Modèle en étoile (`docs/modele-etoile.md`) : `fait_ventes` au grain de la commande, `dim_date`, `dim_produit` (une ligne par version), `dim_client`. Le prix catalogue applicable est celui de la version en vigueur à la date de commande (borne de début incluse, de fin exclue). Sept indicateurs, dont un top N par pays (fonction de fenêtre), une moyenne mobile sur 7 jours, le panier moyen par segment de client (KPI 6) et la détection d'incident web à l'heure.
 
 Le job `src/gold/job.py` s'arrête en erreur si la table de faits n'a pas autant de lignes que la silver, ou si le CA de la gold diffère du CA recalculé depuis la silver. La jointure du prix passe par la diffusion de la dimension : le produit P00042 (25 041 commandes, ratio 321 sur la médiane) n'entraîne aucun déséquilibre. Plans d'exécution commentés : `docs/gold-explain.md`. **À mesurer** : durée du job gold sur les volumes complets, sortie réelle des plans `explain`.
 
@@ -59,7 +59,9 @@ Spark Structured Streaming sur les fichiers déposés dans HDFS (`docs/adr/005-s
 | 2 minutes | 73 | 1 065 |
 | 6 minutes (retenu) | 0 | 1 082 (= calcul batch de référence) |
 
-10 783 lignes lues = 10 704 valides + 79 invalides ; 201 doublons d'`event_id` écartés, soit 10 503 événements uniques. **Reste à faire** : alertes sur seuil, écriture idempotente et reprise après arrêt (BG-44, BG-45, branche non fusionnée).
+10 783 lignes lues = 10 697 valides + 86 rejets (27 `JSON_INVALIDE`, 52 `VALEUR_MANQUANTE`, 7 `VALEUR_HORS_PLAGE` dont la valeur sentinelle -999) ; 201 doublons d'`event_id` écartés, soit 10 496 événements uniques (`docs/adr/005-streaming-capteurs.md`).
+
+BG-44 et BG-45 sont fusionnés. Les alertes de seuil sont émises par mesure, après la déduplication : 60 alertes sur J1, soit 20 par métrique, comme annoncé par le profilage. L'écriture est idempotente : après un arrêt puis une reprise, et après une panne simulée qui efface la validation du dernier lot, il n'y a ni perte ni doublon (540 fenêtres, 60 alertes, 86 rejets aux passages 2 et 3). La preuve et son script sont dans `docs/preuves/BG-45-reprise-streaming.md`.
 
 ## 9. MapReduce contre Spark (lot 6)
 
@@ -67,7 +69,9 @@ Même calcul (CA par pays avec compteurs de lignes invalides) sur J1 : résultat
 
 ## 10. Performance (lot 7)
 
-**À faire** : benchmark d'une version naïve contre une version optimisée (BG-49), traitement du skew sur P00042 par deux méthodes (BG-50), cache justifié, compression, comparaison réplication 3 contre erasure coding. Le skew est déjà mesuré (ratio 321) ; les branches de travail existent mais ne sont pas fusionnées.
+BG-50, BG-51 et BG-52 sont fusionnés : traitement du skew sur P00042 par deux méthodes, salting et broadcast join (`docs/BG-50-diagnostic-correction-skew.md`, ratio de skew mesuré : 321) ; cache justifié et comparaison des compressions Snappy et ZSTD (`docs/BG-51-cache-compression.md`) ; réplication 3 contre erasure coding (`docs/adr/007-erasure-coding.md` et `docs/preuves/BG-52-replication-vs-erasure-coding.md`).
+
+**En cours** : le benchmark d'une version naïve contre une version optimisée (BG-49) est en cours de fusion.
 
 ## 11. Industrialisation (lot 8)
 
@@ -78,7 +82,7 @@ Même calcul (CA par pays avec compteurs de lignes invalides) sur J1 : résultat
 
 ## 12. Limites et risques connus
 
-1. Les tests Spark de la gold et de l'audit ont été écrits sans pouvoir être exécutés dans l'environnement de rédaction : leur première exécution (CI ou `pytest` local) est la validation. Les 18 tests de configuration et 3 tests d'audit sans Spark ont été exécutés.
+1. Les tests Spark ont été exécutés et ils passent (après le correctif #34 de la session Spark partagée entre les tests).
 2. L'ingestion de J2 et J3 et l'exécution du job gold sur les volumes complets (environ 4 millions de commandes par livraison) n'ont pas de preuve dans le dépôt.
 3. Le CA du MapReduce et du Spark de BG-47 est calculé sur le CSV brut sans déduplication ; le CA de la gold part de la silver dédupliquée. Les deux chiffres ne sont donc pas comparables entre eux.
 
