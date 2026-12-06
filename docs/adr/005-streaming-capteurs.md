@@ -26,7 +26,16 @@ Toutes les mesures ci-dessous : Spark 3.5.3, échantillon J1.
 | `maxFilesPerTrigger=12` | 12 fichiers = 1 min de flux par micro-lot, soit environ 1 080 lignes : une charge régulière sur 2 NodeManagers de 2 Go. |
 | Motifs en liste (`motifs`) | Même convention que le silver : un événement invalide est compté une fois, avec tous ses motifs. |
 
-Résultat : 10 783 lues = 10 704 valides + 79 invalides (27 `JSON_INVALIDE`, 52 `VALEUR_MANQUANTE`).
+Résultat : 10 783 lues = 10 697 valides + 86 invalides (27 `JSON_INVALIDE`, 52 `VALEUR_MANQUANTE`,
+7 `VALEUR_HORS_PLAGE`).
+
+**Valeur sentinelle -999 (ajout BG-44)** : 7 mesures valent -999, le code d'un capteur en défaut
+(2 températures, 3 vibrations, 2 pressions). Le profilage ne l'avait pas relevé. Gardées, elles
+faussaient la moyenne de 7 fenêtres sur 1 800 (pression moyenne de -246 bar sur une minute, par
+exemple). Elles sont rejetées avec le motif `VALEUR_HORS_PLAGE`, selon une plage physique par
+métrique : température de -40 à 200 °C, vibration de 0 à 100 mm/s, pression de 0 à 50 bar. Hors
+ces 7 valeurs, J1 va de 48,9 à 105,9 °C, de 0 à 15 mm/s et de 0 à 10 bar : les plages ne retirent
+aucune mesure réelle. Après correction : 0 fenêtre avec une valeur négative.
 
 ## Décision 2 : watermark de 6 minutes (BG-43)
 
@@ -45,7 +54,7 @@ ouvertes, soit environ 6 × 1 080 événements) et le délai avant qu'une fenêt
 ## Décision 3 : déduplication avec `dropDuplicatesWithinWatermark`
 
 Mesuré : **201** `event_id` en double parmi les événements valides, tous avec la même heure et la même
-valeur (des renvois). 10 704 valides donnent **10 503** événements uniques.
+valeur (des renvois). 10 697 valides donnent **10 496** événements uniques.
 
 `dropDuplicatesWithinWatermark(["event_id"])` (nouveauté de Spark 3.5) oublie une clé une fois le
 watermark passé : l'état reste borné. Avec `dropDuplicates` classique, il faudrait ajouter l'heure à

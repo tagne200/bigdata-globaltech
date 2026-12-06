@@ -58,14 +58,23 @@ def test_json_invalide_ne_garde_que_ce_motif(spark, tmp_path):
     ({"event_time": "hier"}, "DATE_INVALIDE"),
     ({"event_time": None}, "DATE_INVALIDE"),
     ({"event_id": " "}, "EVENT_ID_MANQUANT"),
+    ({"value": -999}, "VALEUR_HORS_PLAGE"),
+    ({"metric": "vibration", "value": -1}, "VALEUR_HORS_PLAGE"),
+    ({"metric": "pression", "value": 51}, "VALEUR_HORS_PLAGE"),
 ])
 def test_motif_de_rejet(spark, tmp_path, champs, motif):
     (ligne,) = preparer(spark, tmp_path, [evenement(**champs)])
     assert ligne["motifs"] == [motif]
 
 
+def test_bornes_de_plage_incluses(spark, tmp_path):
+    lignes = preparer(spark, tmp_path, [evenement(event_id="A", metric="vibration", value=0),
+                                        evenement(event_id="B", metric="pression", value=50)])
+    assert [r["motifs"] for r in lignes] == [[], []]
+
+
 def test_metrique_normalisee(spark, tmp_path):
-    (ligne,) = preparer(spark, tmp_path, [evenement(metric=" Pression ")])
+    (ligne,) = preparer(spark, tmp_path, [evenement(metric=" Pression ", value=5.2)])
     assert ligne["motifs"] == []
     assert ligne["metrique"] == "pression"
 

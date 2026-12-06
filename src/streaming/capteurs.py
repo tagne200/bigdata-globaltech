@@ -49,6 +49,16 @@ TAILLE_FENETRE = "1 minute"
 # Attention : la pression s'appelle "pression", pas "pressure".
 METRIQUES = ("temperature", "vibration", "pression")
 
+# Plages physiquement plausibles, bornes incluses. Mesuré sur J1 : 7 mesures valent -999
+# (code d'un capteur en défaut, 2 températures, 3 vibrations, 2 pressions). Gardées, elles
+# faussaient la moyenne de 7 fenêtres (ex. pression moyenne de -246 bar sur une minute).
+# Hors ces 7 valeurs, les mesures de J1 vont de 48,9 à 105,9 °C, de 0 à 15 mm/s et de 0 à 10 bar.
+PLAGES = {
+    "temperature": (-40.0, 200.0),  # °C
+    "vibration": (0.0, 100.0),      # mm/s : une vitesse vibratoire ne peut pas être négative
+    "pression": (0.0, 50.0),        # bar
+}
+
 SCHEMA_CAPTEURS = T.StructType([
     T.StructField("event_id", T.StringType()),
     T.StructField("sensor_id", T.StringType()),
@@ -76,6 +86,14 @@ def lire_flux(spark: SparkSession, landing: str, max_fichiers: int = 12) -> Data
     )
 
 
+def hors_plage(metrique, valeur):
+    """Vrai si la valeur est connue mais sort de la plage de sa métrique (faux sinon)."""
+    condition = F.lit(False)
+    for nom, (mini, maxi) in PLAGES.items():
+        condition = F.when(metrique == nom, (valeur < mini) | (valeur > maxi)).otherwise(condition)
+    return F.coalesce(condition, F.lit(False))
+
+
 def preparer_evenements(df: DataFrame) -> DataFrame:
     """Type les colonnes et calcule les motifs de rejet, en un seul passage.
 
@@ -90,6 +108,7 @@ def preparer_evenements(df: DataFrame) -> DataFrame:
         METRIQUE_INCONNUE     metric hors temperature, vibration, pression
         VALEUR_MANQUANTE      value nulle ou vide
         VALEUR_NON_NUMERIQUE  value présente mais non convertible en nombre
+        VALEUR_HORS_PLAGE     valeur hors de la plage physique de sa métrique (ex. -999)
     """
     corrompue = F.col(COLONNE_CORROMPUE).isNotNull()
     valeur_texte = F.trim(F.col("value"))
@@ -106,6 +125,7 @@ def preparer_evenements(df: DataFrame) -> DataFrame:
         ("METRIQUE_INCONNUE", ~F.coalesce(F.col("metrique").isin(*METRIQUES), F.lit(False))),
         ("VALEUR_MANQUANTE", valeur_texte.isNull() | (valeur_texte == "")),
         ("VALEUR_NON_NUMERIQUE", (valeur_texte != "") & F.col("valeur").isNull()),
+        ("VALEUR_HORS_PLAGE", hors_plage(F.col("metrique"), F.col("valeur"))),
     ]
     motifs = F.when(corrompue, F.array(F.lit("JSON_INVALIDE"))).otherwise(
         F.filter(F.array(*[F.when(c, F.lit(nom)) for nom, c in regles]), lambda m: m.isNotNull())
