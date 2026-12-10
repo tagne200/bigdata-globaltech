@@ -95,7 +95,7 @@ Un dossier racine par couche : les droits d'accès et les quotas se posent par d
 | Sujet | Ticket | État |
 |---|---|---|
 | Droits d'accès et quotas HDFS | BG-26 | fait : `docs/adr/006-droits-quotas-hdfs.md`, `docs/preuves/BG-26-droits-quotas.md` |
-| Ingestion et rejeu de J2 et J3 sur le cluster | lot 2 | le code les gère (`--livraison J2`), seule J1 est prouvée dans le dépôt |
+| Ingestion de J2 et J3 | BG-27, BG-28 | hors périmètre : seul l'échantillon J1 est fourni ; le code gère d'autres livraisons (`--livraison J2`) |
 | Écriture idempotente et reprise du streaming, alertes sur seuil | BG-44, BG-45 | fait : `docs/preuves/BG-45-reprise-streaming.md` |
 | Benchmark naïf contre optimisé, correction du skew P00042 | BG-49, BG-50 | fait : `docs/BG-49-resultats-v2.md`, `docs/BG-50-diagnostic-correction-skew.md` |
 | Erasure coding contre réplication 3 | BG-52 | fait : `docs/adr/007-erasure-coding.md`, `docs/preuves/BG-52-replication-vs-erasure-coding.md` |

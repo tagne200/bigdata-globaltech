@@ -103,7 +103,7 @@ $env:PSEUDO_SEL = "<le sel partagé par l'équipe, 16 caractères minimum>"
 
 Le sel est **le même pour toute l'équipe et ne change jamais** : s'il change, tous les `email_hash` changent ([ADR-004](adr/004-pseudonymisation-clients.md)). Il circule par un canal privé, jamais par Git ni dans un ticket.
 
-**Livraisons J2 et J3.** Mêmes commandes avec `J2` (mois `2026-02`) ou `J3` (mois `2026-03`), après avoir copié la livraison dans `data/J2` ou `data/J3` (le script de dépôt cherche `data/<Jx>` quand on ne lui donne pas de dossier). Les comptages attendus ne sont pas connus d'avance : les noter dans `docs/preuves/` à la première exécution.
+**Autres livraisons.** Le projet ne dispose que de l'échantillon J1. Si une livraison J2 ou J3 était fournie, les mêmes commandes s'appliqueraient avec `J2` (mois `2026-02`) ou `J3` (mois `2026-03`), après avoir copié la livraison dans `data/J2` ou `data/J3` (le script de dépôt cherche `data/<Jx>` quand on ne lui donne pas de dossier). Les comptages attendus ne seraient pas connus d'avance : il faudrait les noter dans `docs/preuves/` à la première exécution.
 
 ### Streaming des capteurs
 
@@ -218,7 +218,7 @@ Calculs des quotas : [ADR-006](adr/006-droits-quotas-hdfs.md).
   4. Comparer avec les comptages attendus de la partie 3 : un écart sur l'échantillon signale une régression du code.
 - **Causes fréquentes** :
   - l'étape précédente n'a pas été lancée (silver avant bronze, gold avant silver) ;
-  - J2 lancé avec le mois de J1 (`--mois`) ;
+  - livraison lancée avec le mauvais mois (`--mois`) ;
   - `PSEUDO_SEL` absent (fiche 5.7) ;
   - DataNode absent pendant l'écriture (fiche 5.2).
 - **Action** : corriger la cause, puis **relancer la même commande**. Tous les jobs sont rejouables sans doublon (partie 6).

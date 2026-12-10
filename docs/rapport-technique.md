@@ -32,14 +32,14 @@ Principe : ne rien perdre. Toutes les colonnes sont lues en texte, les lignes ma
 | Parquet snappy | 19,38 Mo de CSV et logs deviennent 4,65 Mo (- 76 %) |
 | Rejeu sans doublon : écrasement dynamique de la partition `ingest_date` (date logique de la livraison) | avec `append`, la 2e exécution double la table (101 200 puis 202 400 lignes) ; avec `overwrite` statique, J1 est effacé par J2 ; avec l'écrasement dynamique, J1 reste intact (preuve `docs/preuves/BG-25-rejeu-J1.md`) |
 
-Arborescence HDFS justifiée : `docs/adr/002-arborescence-hdfs.md`. Droits et quotas (BG-26, `docs/adr/006-droits-quotas-hdfs.md`) : groupes `data_eng` (lecture et écriture de toutes les couches) et `analyst` (lecture de la gold seulement), posés par ACL héritées ; quota de 4 Go sur bronze, de 50 000 noms sur le landing des capteurs et de 1 000 noms sur le landing batch ; 9 accès testés sous chaque utilisateur, tous conformes (`docs/preuves/BG-26-droits-quotas.md`). **Reste à faire** : ingestion de J2 et J3 sur le cluster.
+Arborescence HDFS justifiée : `docs/adr/002-arborescence-hdfs.md`. Droits et quotas (BG-26, `docs/adr/006-droits-quotas-hdfs.md`) : groupes `data_eng` (lecture et écriture de toutes les couches) et `analyst` (lecture de la gold seulement), posés par ACL héritées ; quota de 4 Go sur bronze, de 50 000 noms sur le landing des capteurs et de 1 000 noms sur le landing batch ; 9 accès testés sous chaque utilisateur, tous conformes (`docs/preuves/BG-26-droits-quotas.md`). **Périmètre** : le projet porte uniquement sur l'échantillon J1 fourni par l'enseignant (`data/echantillon/J1`, 100 000 commandes) ; aucune livraison J2 ni J3 n'a été fournie. Le pipeline reste prêt pour d'autres livraisons (partition par livraison, rejeu idempotent).
 
 ## 6. Couche silver (lot 3)
 
 Jobs `src/silver/commandes.py`, `produits.py`, `clients.py`, `logs_web.py`. Pour chaque source : schéma explicite, contrôles qualité en un seul passage, table de rejets avec la liste des motifs, bilan `propres + rejets + doublons = lignes lues` vérifié à chaque exécution (le job s'arrête en erreur sinon).
 
 - **Déduplication** : doublons exacts, puis même `order_id` avec statut différent (on garde le statut le plus avancé : SHIPPED < COMPLETED < RETURNED < CANCELLED).
-- **Historique des produits** : SCD type 2 (`valid_from <= order_ts < valid_to`), fusion des deltas de J2 et J3 en relisant tout le bronze.
+- **Historique des produits** : SCD type 2 (`valid_from <= order_ts < valid_to`), fusion des deltas de livraisons successives en relisant tout le bronze (prévu pour J2 et J3, non exercé faute de livraison).
 - **Pseudonymisation** : nom, prénom et téléphone supprimés, email remplacé par un hachage salé (sel hors de Git), justification RGPD dans `docs/adr/004-pseudonymisation-clients.md`.
 - **Évolution de schéma** : colonnes ajoutées, retirées ou renommées détectées et tracées par une ligne `SCHEMA` (`src/silver/evolution_schema.py`).
 - **Logs web** : parsing par expression régulière native, sans UDF Python.
@@ -85,9 +85,9 @@ BG-50, BG-51 et BG-52 sont fusionnés : traitement du skew sur P00042 par deux m
 ## 12. Limites et risques connus
 
 1. Les tests Spark ont été exécutés et ils passent (après le correctif #34 de la session Spark partagée entre les tests).
-2. L'ingestion de J2 et J3 et l'exécution du job gold sur les volumes complets (environ 4 millions de commandes par livraison) n'ont pas de preuve dans le dépôt.
+2. Seul l'échantillon J1 a été fourni (100 000 commandes, contre environ 4 millions pour une livraison réelle selon le kit). Toutes les mesures, y compris l'exécution complète du pipeline sur YARN (`docs/preuves/BG-60-validation-runbook.md`), portent donc sur ce volume. Les comportements propres aux livraisons suivantes sont couverts par des tests, et non par une exécution sur des données réelles : fusion d'un delta de produits en SCD2 (`tests/test_scd2.py`), changement de schéma et partitions J1/J2 indépendantes (`tests/test_evolution_schema.py`).
 3. Le CA du MapReduce et du Spark de BG-47 est calculé sur le CSV brut sans déduplication ; le CA de la gold part de la silver dédupliquée. Les deux chiffres ne sont donc pas comparables entre eux.
 
 ## 13. Conclusion
 
-La chaîne bronze, silver et gold est écrite de bout en bout, avec des contrôles de comptage à chaque couche, une trace d'audit et une CI. Il reste à fournir les preuves d'exécution sur le cluster (J2, J3, gold, plans), et le volet performance avant la livraison finale.
+La chaîne bronze, silver et gold est écrite de bout en bout, avec des contrôles de comptage à chaque couche, une trace d'audit et une CI. Le pipeline complet a été exécuté sur le cluster YARN avec l'échantillon J1, seule livraison fournie (`docs/preuves/BG-60-validation-runbook.md`). Il reste à joindre la sortie réelle des plans d'exécution (BG-41) avant la livraison finale.
